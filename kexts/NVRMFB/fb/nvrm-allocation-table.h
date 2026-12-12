@@ -5,22 +5,25 @@
 #pragma once
 // Calls must hold the shared display/allocation gate. A cookie never repeats.
 template<class Memory, unsigned Capacity> class NVRMAllocationTable {
-    struct Entry { Memory *memory; unsigned long long bytes, cookie; } entries[Capacity] = {};
+    struct Entry { Memory *memory; unsigned long long bytes, cookie, bar1; } entries[Capacity] = {};
     unsigned long long nextCookie = 1;
 public:
-    unsigned long long insert(Memory *memory, unsigned long long bytes) {
+    unsigned long long insert(Memory *memory, unsigned long long bytes, unsigned long long bar1 = 0) {
         if (!memory || !bytes || nextCookie == ~0ULL) return 0;
         for (unsigned i = 0; i < Capacity; ++i) if (entries[i].memory == memory) return 0;
         for (unsigned i = 0; i < Capacity; ++i) if (!entries[i].memory) {
             const unsigned long long cookie = nextCookie++;
-            entries[i] = {memory, bytes, cookie}; return cookie;
+            entries[i] = {memory, bytes, cookie, bar1}; return cookie;
         }
         return 0;
     }
-    unsigned long long size(Memory *memory, unsigned long long cookie) const {
+    unsigned long long size(Memory *memory, unsigned long long cookie, unsigned long long *bar1 = nullptr) const {
         if (!memory || !cookie) return 0;
         for (unsigned i = 0; i < Capacity; ++i)
-            if (entries[i].memory == memory && entries[i].cookie == cookie) return entries[i].bytes;
+            if (entries[i].memory == memory && entries[i].cookie == cookie) {
+                if (bar1) *bar1 = entries[i].bar1;
+                return entries[i].bytes;
+            }
         return 0;
     }
     bool remove(Memory *memory, unsigned long long cookie) {
