@@ -214,7 +214,7 @@ void NVRMNVDAFramebuffer::audioFire(thread_call_param_t p0, thread_call_param_t)
         me->setProperty("NVRMFBDisplayAudioProbe", topology ? "available" : "unavailable");
         me->setProperty("NVRMFBDisplayAudioGeneration", generation, 64);
         if (haveConnector) me->setProperty("NVRMFBDisplayAudioPhysicalIndex", connector.physicalIndex, 32);
-        me->publishDisplayAudioPropertiesNow();
+        me->publishDisplayAudioPropertiesNow(haveConnector ? &connector : nullptr);
         if (changed) FBLOG("fb%u dpy 0x%x connector 0x%x audio %s codec %u fg %u pin 0x%x",
             me->fIndex, me->fDisplay, me->fConnector, source, chosen[0], chosen[1], chosen[2]);
         notify = changed;
