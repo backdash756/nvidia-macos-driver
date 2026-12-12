@@ -2,6 +2,7 @@
 """Link installed dependencies and a staged package into a private, alternate collection."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -32,16 +33,26 @@ def preflight(folder):
     if not folder.is_relative_to(local) or folder == local:
         raise ValueError("build folder must be under .git/local/")
     receipt = json.loads((folder / "receipt.json").read_text())
+    stage = folder / "collection-input"
     output = folder / "test-aux.kc"
     if output.exists():
         raise ValueError(f"{output} already exists")
+    if os.geteuid() != 0:
+        raise ValueError("administrator access is needed for root-owned copies of the staging inputs")
+    stage.mkdir()
     baseline = system_fingerprints()
     previous = inspect(ACTIVE)
     expected = previous.copy()
     for name in CANDIDATES:
-        path = folder / f"pkgroot/Library/Extensions/{name}.kext"
-        bundle = describe(path, name)
-        if name != "NVRMAGDC" and bundle != receipt["binaries"][name]:
+        source = folder / f"pkgroot/Library/Extensions/{name}.kext"
+        path = stage / f"{name}.kext"
+        if path.exists():
+            raise ValueError(f"{path} already exists")
+        subprocess.run(["/usr/bin/ditto", source, path], check=True)
+        subprocess.run(["/usr/sbin/chown", "-R", "root:wheel", path], check=True)
+        subprocess.run(["/bin/chmod", "-R", "go-w", path], check=True)
+        bundle = describe(path, name, signed=name != "NVRMAGDC")
+        if bundle != receipt["binaries"][name]:
             raise ValueError(f"{name} no longer matches the build receipt")
         expected[bundle["id"]] = (bundle["version"], str(path), f'({bundle["uuid"]})')
 
