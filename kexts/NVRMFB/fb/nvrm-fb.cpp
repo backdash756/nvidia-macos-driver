@@ -56,6 +56,7 @@ static inline thread_call_t nvrmfbCall(thread_call_func_t fn, thread_call_param_
 #include "../nvrm_off_bar.h"
 #include "../nvrm_edp_backlight.h"
 #include "nvrm-allocation-table.h"
+#include "../../NVRM/nvrm-flicker-trace.h"
 static IORecursiveLock *startLock();
 class NVRMCallReference {
     OSObject *owner;
@@ -758,8 +759,13 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     unsigned    fFlipCacheN = 0, fFlipCount = 0, fFlipRejects = 0, fFlipEvict = 0;
     struct NvKmsKapiSurface *fFrontSurf = nullptr;
     static inline volatile SInt32 sFlipLatched[8] = {};
-    bool flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h, unsigned pitch, int *rcOut, bool pure = false, UInt64 cookie = 0);
+    bool flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h, unsigned pitch, int *rcOut, bool pure = false, UInt64 cookie = 0,
+                      const NMFlickerLink *trace = nullptr, const NVRMVramRequest *copied = nullptr);
     bool fSubmissionSeen = false, fSubmissionFaulted = false;
+    uint64_t fTraceFlip = 0, fTracePending = 0;
+    const NvKmsKapiSurface *fTracePendingSurface = nullptr;
+    NMFlickerLink fTraceLink = {};
+    UInt64 fTraceCookie = 0;
     // When the tracked flip was committed, so a flip still pending can be told late (another period will do) from
     // stuck (kFlipStuckUs since its submit, the head is faulted).
     uint64_t fFlipSubmitAbs = 0;
@@ -820,13 +826,17 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
             FBLOG("kapi event type %d (display change)", (int)event->type);
         if (event->type == NVKMS_EVENT_TYPE_FLIP_OCCURRED && event->u.flipOccurred.head < 8
             && event->u.flipOccurred.layer == NVKMS_KAPI_LAYER_PRIMARY_IDX) {
-            OSIncrementAtomic(&sFlipLatched[event->u.flipOccurred.head]);
+            const unsigned head = event->u.flipOccurred.head;
+            const unsigned count = static_cast<unsigned>(OSIncrementAtomic(&sFlipLatched[head])) + 1u;
+            nmFlicker(NM_FLIP_EVENT, head, 0, 0, nullptr, nullptr, 0, 0, count);
             flipWake(event->u.flipOccurred.head);
         }
         // A display connected (or a connector changed) after boot: look for it off this context, after a short
         // settle (EDID reads follow the hot-plug interrupt).
-        if (event->type == NVKMS_EVENT_TYPE_DPY_CHANGED || event->type == NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED)
+        if (event->type == NVKMS_EVENT_TYPE_DPY_CHANGED || event->type == NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED) {
+            nmFlicker(NM_TOPOLOGY, UINT32_MAX, 0, 0, nullptr, nullptr, 0, 0, event->type);
             hotplugKick();
+        }
     }
     static void hotplugKick();
     static void hotplugPollFire(thread_call_param_t, thread_call_param_t);
@@ -2261,7 +2271,13 @@ bool NVRMNVDAFramebuffer::waitFlipDone(uint64_t limitUs)
     for (;;) {
         NvBool pending = NV_TRUE;
         if (!fKms->getFlipPendingStatus(fDev, fHead, NVKMS_KAPI_LAYER_PRIMARY_IDX, &pending)) return false;
-        if (!pending) return true;
+        if (!pending) {
+            if (fTracePending) {
+                nmFlicker(NM_LATCH, fHead, fTracePending, 0, nullptr, fTracePendingSurface);
+                fTracePending = 0;
+            }
+            return true;
+        }
         uint64_t now = mach_absolute_time();
         if (now >= end) return false;
         uint64_t next = 0; clock_interval_to_deadline(250, kMicrosecondScale, &next);
@@ -2432,7 +2448,14 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
     const bool tracked = cfg->headRequestedConfig[fHead].modeSetConfig.bActive &&
         cfg->headRequestedConfig[fHead].layerRequestedConfig[NVKMS_KAPI_LAYER_PRIMARY_IDX].config.surface;
     const uint64_t submit0 = mach_absolute_time();
+    const bool collect = tracked && nmFlickerEnabled();
+    const uint64_t sequence = collect ? ++fTraceFlip : 0;
+    const auto *selected = cfg->headRequestedConfig[fHead].layerRequestedConfig[NVKMS_KAPI_LAYER_PRIMARY_IDX].config.surface;
+    if (collect) nmFlicker(NM_COMMIT, fHead, sequence, fTraceLink.sid, selected == fSurf ? fMem : nullptr, selected,
+                         selected == fSurf ? fPhys : fTraceLink.address, fTraceCookie, cfg->headsMask);
     const NvBool accepted = fKms->applyModeSetConfig(fDev, cfg, rep, NV_TRUE);
+    if (collect) nmFlicker(NM_ACCEPT, fHead, sequence, fTraceLink.sid, nullptr, selected,
+                         getRegistryEntryID(), fTraceLink.sequence, (uint32_t)rep->flipResult | (accepted ? 0x80000000u : 0));
     if (!accepted || rep->flipResult != NV_KMS_FLIP_RESULT_SUCCESS) {
         // A rejected request queued nothing (INVALID_PARAMS fails validation, IN_PROGRESS refuses before queuing), so
         // no surface is in flight and this call alone fails. Latching here turned one refused 8x8 cursor image at
@@ -2470,7 +2493,7 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
         return NV_FALSE;
     }
     if (cursorOnly) return NV_TRUE;
-    if (!tracked) { fSubmissionSeen = false; return NV_TRUE; }
+    if (!tracked) { fSubmissionSeen = false; fTracePending = 0; return NV_TRUE; }
     if (!fFirstPrimaryLogged) {
         fFirstPrimaryLogged = true;
         uint64_t ns = 0;
@@ -2480,6 +2503,8 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
         setProperty("NVRMFirstPrimaryFlipMs", (unsigned long long)(ns / 1000000), 64);
     }
     fSubmissionSeen = true;
+    fTracePending = sequence;
+    fTracePendingSurface = sequence ? selected : nullptr;
     fFlipSubmitAbs = submit0;
     // Initial acceptance permits console handoff, never surface retirement. The owned boot surface remains pinned.
     if (bootstrap || !gFlipLatch) return NV_TRUE;
@@ -4836,9 +4861,14 @@ SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_bpc, CTLTYPE_INT | CTLFLAG_RW | CTLFL
 SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_format, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gColorFormat, 1, nvrmfbColorSysctl, "I", "output colour format: 0 RGB, 1 YCbCr 4:2:2, 2 YCbCr 4:4:4, 3 automatic");
 SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_range, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gColorRange, 2, nvrmfbColorSysctl, "I", "output range: 0 automatic, 1 full, 2 limited");
 SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_vibrance, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gVibrance, 3, nvrmfbColorSysctl, "I", "saturation gain in percent, -100 (grey) to 100 (double); 0 off");
+SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only scanout trace");
+SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_flicker_trace, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nmFlickerRead, "S,NMFlickerRecord", "Root-only scanout trace snapshot");
 static void nvrmfbInstallSysctl(void)
 {
     if (gFbSysctl) return; gFbSysctl = true;
+    nmFlickerInit();
+    sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_enable);
+    sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_trace);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grants);   sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grant_bytes);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_releases); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_release_bytes);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_budget); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_frag);
@@ -5019,12 +5049,13 @@ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
         return false;
     }
 
-    const UInt64 allocationCookie = gAllocations.insert(mem, want);
+    const UInt64 allocationCookie = gAllocations.insert(mem, want, phys);
     if (!allocationCookie) {
         fKms->unmapMemory(fDev, mem, NVKMS_KAPI_MAPPING_TYPE_KERNEL, kva);
         fKms->freeMemory(fDev, mem); OSAddAtomic64(-(SInt64)want, &gVramMappedBytes); return false;
     }
     r->allocationCookie = allocationCookie;
+    nmFlicker(NM_GRANT, fHead, 0, 0, mem, kva, phys, allocationCookie);
     advanceFlipEpoch();   // before the caller can see this memory, so it can never match an entry made for a freed one
     r->handle = mem; r->kva = kva; r->phys = (unsigned long long)phys;
     r->actualSize = (unsigned long long)want;
@@ -5043,7 +5074,10 @@ bool NVRMNVDAFramebuffer::vramRelease(struct NVRMVramRequest *r)
     NVRMDisplayGate gate; if (!gate.valid()) return false;
     struct NvKmsKapiMemory *mem = (struct NvKmsKapiMemory *)r->handle;
     if (!mem || !fKms || !fDev) return false;
+    unsigned long long bar1 = 0;
+    if (nmFlickerEnabled()) gAllocations.size(mem, r->allocationCookie, &bar1);
     if (!gAllocations.remove(mem, r->allocationCookie)) return false;
+    nmFlicker(NM_RELEASE, fHead, 0, 0, mem, r->kva, bar1, r->allocationCookie);
     advanceFlipEpoch();   // every cached surface made before this free stops matching (see gFlipEpoch)
     if (r->kva) fKms->unmapMemory(fDev, mem, NVKMS_KAPI_MAPPING_TYPE_KERNEL, r->kva);
     fKms->freeMemory(fDev, mem);
@@ -5116,7 +5150,8 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
         const bool pureHome = home && fModeSet;
         if (pureHome) { fHomePure++; if (fHomePure <= 4) FBLOG("home flip #%u: pure (head %u already lit, no modeset)", fHomePure, fHead); }
         bool ok = flipToMemory(home ? nullptr : (struct NvKmsKapiMemory *)f->kapiMemory,
-                               f->width, f->height, f->pitch, &rc, !home || pureHome, f->allocationCookie);
+                               f->width, f->height, f->pitch, &rc, !home || pureHome, f->allocationCookie,
+                               static_cast<const NMFlickerLink *>(param2), home ? static_cast<const NVRMVramRequest *>(param3) : nullptr);
         f->flipResult = rc;
         // Busy: the previous flip is still on its way to the panel; the caller keeps its frame and presents the next.
         return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
@@ -5146,12 +5181,19 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
 }
 
 bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h,
-                                   unsigned pitch, int *rcOut, bool pure, UInt64 cookie)
+                                   unsigned pitch, int *rcOut, bool pure, UInt64 cookie, const NMFlickerLink *link,
+                                   const NVRMVramRequest *copied)
 {
     NVRMDisplayGate gate; if (!gate.valid() || fSubmissionFaulted) return false;
+    if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
+                   copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
+    unsigned long long bar1 = 0;
     if (mem) {
-        const UInt64 bytes = gAllocations.size(mem, cookie);
+        const UInt64 bytes = gAllocations.size(mem, cookie, link ? &bar1 : nullptr);
+        if (link) nmFlicker(NM_REQUEST, fHead, link->sequence, link->sid, mem, nullptr, bar1, cookie, link->pipe);
         if (!bytes || !w || !h || w > 65535 || h > 65535 || (UInt64)w * 4 > pitch || (UInt64)pitch * h > bytes) return false;
+    } else if (link) {
+        nmFlicker(NM_REQUEST, fHead, link->sequence, link->sid, fMem, fSurf, fPhys, 0, link->pipe);
     }
     if (rcOut) *rcOut = -1;
     if (!fKms || !fDev || (!mem && !fSurf)) return false;
@@ -5178,6 +5220,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                 fFlipCache[i].pitch == pitch && fFlipCache[i].w == w && fFlipCache[i].h == h) { surf = fFlipCache[i].surf; break; }
         IOSimpleLockUnlockEnableInterrupt(fFlipCacheLock, state);
     }
+    if (surf && link && mem) nmFlicker(NM_CACHE_HIT, fHead, link->sequence, link->sid, mem, surf, bar1, cookie);
     if (!surf) {
         // Prior accepted submissions complete before returning; no non-front cache entry is in flight.
         unsigned slot = 16;
@@ -5199,6 +5242,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                 if (rcOut) *rcOut = prior == kPriorLate ? (int)NV_KMS_FLIP_RESULT_IN_PROGRESS : -1;
                 return false;
             }
+            nmFlicker(NM_CACHE_EVICT, fHead, fTraceFlip, 0, entry.mem, entry.surf, 0, entry.cookie);
             fKms->destroySurface(fDev, entry.surf);
             if (entry.pin) fKms->freeMemory(fDev, entry.pin);
             entry = {};
@@ -5212,6 +5256,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
         if (!surf) { fKms->freeMemory(fDev, pin); return false; }
         entry.mem = mem; entry.surf = surf; entry.pin = pin; entry.cookie = cookie; entry.epoch = epoch;
         entry.w = w; entry.h = h; entry.pitch = pitch;
+        if (link) nmFlicker(NM_CACHE_NEW, fHead, link->sequence, link->sid, mem, surf, bar1, cookie);
         if (slot >= fFlipCacheN) fFlipCacheN = slot + 1;
     }
     struct NvKmsKapiRequestedModeSetConfig *cfg =
@@ -5244,7 +5289,12 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
     if (!lean)
         lr->flags.srcXYChanged = lr->flags.srcWHChanged = lr->flags.dstXYChanged = lr->flags.dstWHChanged = NV_TRUE;
     const uint64_t ft0 = mach_absolute_time();
+    fTraceLink = link ? *link : NMFlickerLink{};
+    fTraceLink.address = bar1;
+    fTraceCookie = cookie;
     NvBool ok = submitConfig(cfg, rep, NV_TRUE, false, false, true);
+    fTraceLink = {};
+    fTraceCookie = 0;
     if (pure) { const SInt64 us = (SInt64)((mach_absolute_time() - ft0) / 1000);
         OSAddAtomic64(us, &gFlipUsSum); OSAddAtomic64(1, &gFlipN); if (us > gFlipUsMax) gFlipUsMax = us; }
     // IN_PROGRESS on a refusal is the previous flip still on its way (submitConfig's late path, or NVKMS's own answer
