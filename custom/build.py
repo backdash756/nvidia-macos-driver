@@ -17,7 +17,7 @@ from port import ROOT, git, sha256, verify_version
 
 
 def run(*args, **kwargs):
-    return subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True, **kwargs)
+    return subprocess.run([str(arg) for arg in args], check=True, **({"cwd": ROOT} | kwargs))
 
 
 def output(*args):
@@ -54,7 +54,7 @@ def macho_payload(path):
     raise ValueError(f"missing Mach-O signature: {path}")
 
 
-def describe(bundle, executable):
+def describe(bundle, executable, signed=True):
     binary = bundle / "Contents/MacOS" / executable
     plist = bundle / "Contents/Info.plist"
     value = plistlib.loads(plist.read_bytes())
@@ -62,15 +62,16 @@ def describe(bundle, executable):
     if not match:
         raise ValueError(f"missing x86_64 UUID: {binary}")
     run("plutil", "-lint", plist)
-    run("codesign", "--verify", "--strict", bundle)
+    if signed:
+        run("codesign", "--verify", "--strict", bundle)
     return {"uuid": match[1], "version": value["CFBundleVersion"], "id": value["CFBundleIdentifier"],
-            "sha256": sha256(binary), "payload_sha256": macho_payload(binary), "plist_sha256": sha256(plist)}
+            "sha256": sha256(binary), "payload_sha256": macho_payload(binary) if signed else sha256(binary), "plist_sha256": sha256(plist)}
 
 
 def system_fingerprints():
     extensions = Path("/Library/Extensions")
     collection = Path("/Library/KernelCollections/AuxiliaryKernelExtensions.kc")
-    names = ("NVRM", "NVRMFB", "NVAccel", "NMXAudio", "NMHDA", "AppleALCU")
+    names = ("NVRM", "NVRMFB", "NVAccel", "NMXAudio", "NVRMAGDC", "NMHDA", "AppleALCU")
     found = {}
     for name in names:
         bundle = extensions / f"{name}.kext"
@@ -80,6 +81,40 @@ def system_fingerprints():
     args = subprocess.run(["/usr/sbin/nvram", "-x", "boot-args"], capture_output=True, check=False)
     found["boot_args"] = {"status": args.returncode, "sha256": hashlib.sha256(args.stdout).hexdigest()}
     return found
+
+
+def verify_package(pkgroot):
+    run("shasum", "-a", "256", "--strict", "-c", "SHA256SUMS", "--quiet", cwd=pkgroot)
+    run("bash", pkgroot / "sums_complete.sh", pkgroot)
+
+
+def finalize_package(pkgroot, version, binaries):
+    libs = pkgroot / "Library"
+    adgc = libs / "Extensions/NVRMAGDC.kext"
+    binaries["NVRMAGDC"] = describe(adgc, "NVRMAGDC", signed=False)
+    # The installer selects the OS-specific copy and keeps it for later boots.
+    active = libs / "Extensions/NVAccel.kext"
+    tahoe = libs / "NullMoth/kexts/26/NVAccel.kext"
+    if plistlib.loads((active / "Contents/Info.plist").read_bytes()) != plistlib.loads((tahoe / "Contents/Info.plist").read_bytes()):
+        raise ValueError("the packaged Tahoe NVAccel plist differs from the release metadata")
+    shutil.rmtree(tahoe)
+    shutil.copytree(active, tahoe)
+    if describe(tahoe, "NVAccel") != binaries["NVAccel"]:
+        raise ValueError("the archived Tahoe NVAccel variant does not match the candidate")
+
+    baseline = pkgroot / "BASELINE-IDENTITY.json"
+    baseline.rename(pkgroot / "UPSTREAM-BASELINE-IDENTITY.json")
+    identity = {
+        "package_version": version, "scope": "RTX 5080 custom build for Tahoe",
+        "qualification": "local build and regression tests; hardware validation pending",
+        "paired_kexts": {name: {"sha256": item["sha256"], "uuid": item["uuid"]}
+                         for name, item in binaries.items()},
+    }
+    baseline.write_text(json.dumps(identity, indent=2) + "\n")
+    checksums = pkgroot / "SHA256SUMS"
+    files = sorted(path for path in pkgroot.rglob("*") if path.is_file() and not path.is_symlink() and path != checksums)
+    checksums.write_text("".join(f"{sha256(path)}  {path.relative_to(pkgroot)}\n" for path in files))
+    verify_package(pkgroot)
 
 
 def prepare(args):
@@ -139,6 +174,7 @@ def prepare(args):
 
     run("tar", "-xzf", args.release, "-C", build_path)
     pkgroot = build_path / "pkgroot"
+    verify_package(pkgroot)
     libs = pkgroot / "Library"
     binaries = {}
     audio = libs / "Extensions/NMXAudio.kext"
@@ -165,12 +201,14 @@ def prepare(args):
     encoder_id = output("otool", "-D", metal / "libnvencvt.dylib").splitlines()[-1]
     if plan.get("encoder_id") and encoder_id != plan["encoder_id"]:
         raise ValueError(f"unexpected released encoder install name: {encoder_id}")
+    finalize_package(pkgroot, args.version, binaries)
     comparison = {}
     if baseline is not None:
         for name, data in binaries.items():
             reference = Path("/Library/Extensions") / f"{name}.kext"
             installed_binary = reference / "Contents/MacOS" / name
-            same_payload = macho_payload(installed_binary) == data["payload_sha256"]
+            installed_payload = sha256(installed_binary) if name == "NVRMAGDC" else macho_payload(installed_binary)
+            same_payload = installed_payload == data["payload_sha256"]
             same_plist = (plistlib.loads((reference / "Contents/Info.plist").read_bytes()) ==
                           plistlib.loads((libs / f"Extensions/{name}.kext/Contents/Info.plist").read_bytes()))
             comparison[name] = {"same_code_as_installed": same_payload, "same_parsed_plist": same_plist}
