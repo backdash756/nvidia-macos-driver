@@ -36,6 +36,42 @@ struct nvrm_cea_scan {
     uint8_t is_hdmi;
 };
 
+// EDID-driven HDMI classification for DP-to-HDMI connections whose connector
+// type is not returned by NVKMS. Ignore incomplete or corrupt CTA blocks.
+static inline unsigned nvrm_edid_hdmi_evidence(const uint8_t *edid, size_t size)
+{
+    static const uint8_t header[8] = {0, 255, 255, 255, 255, 255, 255, 0};
+    if (!edid || size < 128 || !(edid[20] & 0x80)) return 0;
+    for (unsigned i = 0; i < 8; ++i) if (edid[i] != header[i]) return 0;
+    unsigned sum = 0, evidence = 0;
+    for (unsigned i = 0; i < 128; ++i) sum += edid[i];
+    if (sum & 255) return 0;
+    for (size_t e = 1; e <= edid[126] && e < size / 128; ++e) {
+        const uint8_t *b = edid + e * 128;
+        if (b[0] != 2 || b[1] < 3 || b[2] < 4 || b[2] > 127) continue;
+        sum = 0;
+        for (unsigned i = 0; i < 128; ++i) sum += b[i];
+        if (sum & 255) continue;
+        size_t p = 4;
+        unsigned found = 0;
+        while (p < b[2]) {
+            unsigned tag = b[p] >> 5, len = b[p] & 31;
+            if (p + 1 + len > b[2]) { found = 0; break; }
+            const uint8_t *v = b + p + 1;
+            if (tag == NVRM_CEA_TAG_VENDOR) {
+                if (len >= 5 && v[0] == 3 && v[1] == 12 && v[2] == 0)
+                    found |= 1;
+                if (len >= 7 && v[0] == 0xd8 && v[1] == 0x5d &&
+                    v[2] == 0xc4 && v[3] == 1)
+                    found |= 2;
+            }
+            p += 1 + len;
+        }
+        evidence |= found;
+    }
+    return evidence;
+}
+
 static inline void nvrm_scan_cea(const uint8_t *edid, size_t edid_len, struct nvrm_cea_scan *scan)
 {
     for (size_t i = 0; i < sizeof *scan; i++) ((uint8_t *)scan)[i] = 0;
@@ -103,7 +139,7 @@ static inline size_t nvrm_build_eld(const uint8_t *edid, size_t edid_len, int co
     struct nvrm_cea_scan cea;
     nvrm_scan_cea(edid, edid_len, &cea);
     // The HDMI VSDB marks an HDMI sink attached through a DisplayPort adapter.
-    if (cea.is_hdmi) conn_type = NVRM_ELD_CONN_HDMI;
+    if (cea.is_hdmi || nvrm_edid_hdmi_evidence(edid, edid_len)) conn_type = NVRM_ELD_CONN_HDMI;
     conn_type &= 0x3;
 
     // --- assemble ---

@@ -722,7 +722,7 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     void clearDisplayAudioProperties();
     void publishDisplayAudioProperties();
     void refreshDisplayAudioProperties();
-    void publishDisplayAudioPropertiesNow();
+    void publishDisplayAudioPropertiesNow(const NvKmsKapiConnectorInfo *connectorInfo);
     static void audioFire(thread_call_param_t, thread_call_param_t);
     thread_call_t fAudioCall = nullptr;
     IONotifier *fAudioReady = nullptr, *fCodecReady = nullptr;
@@ -1861,16 +1861,27 @@ void NVRMNVDAFramebuffer::clearDisplayAudioProperties()
     removeProperty("av-signal-type");
     removeProperty("audio-codec-info");
     removeProperty("IODisplayEDID");
+    removeProperty("NVRMFBDisplayAudioHdmiFallback");
 }
 
 #include "nvrm-audio-auto.inc"
 
-void NVRMNVDAFramebuffer::publishDisplayAudioPropertiesNow()
+void NVRMNVDAFramebuffer::publishDisplayAudioPropertiesNow(const NvKmsKapiConnectorInfo *connectorInfo)
 {
     if (!fAudioValid) { removeProperty("audio-codec-info"); return; }
     if (fInternal || fEdidSize < 128 || fIndex >= (unsigned)gNDpy) return;
 
-    const NvU32 connectorType = gDpy[fIndex].hdaConnectorType;
+    NvU32 connectorType = gDpy[fIndex].hdaConnectorType;
+    const unsigned hdmiEvidence = nvrm_edid_hdmi_evidence(fEdid, fEdidSize);
+    bool hdmiFallback = false;
+    if (!connectorType && connectorInfo &&
+        connectorInfo->signalFormat == NVKMS_CONNECTOR_SIGNAL_FORMAT_TMDS &&
+        (connectorInfo->type == NVKMS_CONNECTOR_TYPE_DP ||
+         connectorInfo->type == NVKMS_CONNECTOR_TYPE_UNKNOWN) && hdmiEvidence) {
+        connectorType = 0x800;
+        hdmiFallback = true;
+    }
+    setProperty("NVRMFBDisplayAudioHdmiFallback", hdmiFallback);
     const int eldConnector = connectorType == 0x800 ? NVRM_ELD_CONN_HDMI : NVRM_ELD_CONN_DP;
     uint8_t eld[NVRM_ELD_MAX];
     size_t eldn = nvrm_build_eld(fEdid, fEdidSize, eldConnector, eld);
