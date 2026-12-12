@@ -2426,7 +2426,14 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
     // A cursor-only request leaves the primary layer alone: KAPI does not advance the primary layer's completion slot
     // for it, so there is no primary flip to wait for and the primary tracking below stays as the last present left it.
     if (cursorOnly) {
+        const uint64_t start = nmFlickerEnabled() ? mach_absolute_time() : 0;
         const NvBool ok = fKms->applyModeSetConfig(fDev, cfg, rep, NV_TRUE);
+        if (start) {
+            const auto &cursor = cfg->headRequestedConfig[fHead].cursorRequestedConfig;
+            nmFlicker(NM_CURSOR_COMMIT, fHead, 0, cursor.flags.surfaceChanged, nullptr, nullptr,
+                      0, mach_absolute_time() - start,
+                      static_cast<uint32_t>(rep->flipResult) | (ok ? 0x80000000u : 0u));
+        }
         return ok && rep->flipResult == NV_KMS_FLIP_RESULT_SUCCESS;
     }
     if (fSubmissionSeen) {
@@ -2454,6 +2461,19 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
     if (collect) nmFlicker(NM_COMMIT, fHead, sequence, fTraceLink.sid, selected == fSurf ? fMem : nullptr, selected,
                          selected == fSurf ? fPhys : fTraceLink.address, fTraceCookie, cfg->headsMask);
     const NvBool accepted = fKms->applyModeSetConfig(fDev, cfg, rep, NV_TRUE);
+    if (nmFlickerEnabled()) {
+        const auto &head = cfg->headRequestedConfig[fHead];
+        const auto &fl = head.flags;
+        const uint32_t controls = (fl.activeChanged ? 1u : 0u) | (fl.displaysChanged ? 2u : 0u) |
+                                  (fl.modeChanged ? 4u : 0u) | (fl.colorFormatChanged ? 8u : 0u) |
+                                  (fl.colorBpcChanged ? 16u : 0u) | (fl.olutChanged ? 32u : 0u) |
+                                  (fl.vrrEnabledChanged ? 64u : 0u);
+        if (controls)
+            nmFlicker(NM_HEAD_CONTROL, fHead, sequence, controls, nullptr, nullptr,
+                      cfg->headsMask, mach_absolute_time() - submit0,
+                      static_cast<uint32_t>(rep->flipResult) | (accepted ? 0x80000000u : 0u) |
+                      (head.modeSetConfig.bActive ? 0x40000000u : 0u));
+    }
     if (collect) nmFlicker(NM_ACCEPT, fHead, sequence, fTraceLink.sid, nullptr, selected,
                          getRegistryEntryID(), fTraceLink.sequence, (uint32_t)rep->flipResult | (accepted ? 0x80000000u : 0));
     if (!accepted || rep->flipResult != NV_KMS_FLIP_RESULT_SUCCESS) {
@@ -3064,6 +3084,7 @@ void NVRMNVDAFramebuffer::hwVblIntr(NvU64 param, NvU64)
 {
     NVRMNVDAFramebuffer *me = (NVRMNVDAFramebuffer *)(uintptr_t)param;
     uint64_t now = 0; clock_get_uptime(&now); me->fHwVblLast = now;
+    nmFlicker(NM_HW_VBLANK, me->fHead);
     me->scheduleCall(me->fHwVblCall, 0);
 }
 void NVRMNVDAFramebuffer::hwVblDeliver(thread_call_param_t p0, thread_call_param_t)
@@ -3072,7 +3093,11 @@ void NVRMNVDAFramebuffer::hwVblDeliver(thread_call_param_t p0, thread_call_param
     NVRMCallReference callReference(me);
     if (OSAddAtomic(0, &me->fStopping)) return;
     if (!me->fHwVblCb) return;
-    if (me->fVbl.proc) { me->fVbl.proc(me->fVbl.target, me->fVbl.ref); me->fVblCalls++; }
+    if (me->fVbl.proc) {
+        nmFlicker(NM_DELIVER_VBLANK, me->fHead);
+        me->fVbl.proc(me->fVbl.target, me->fVbl.ref);
+        me->fVblCalls++;
+    }
     if (++me->fHwVblCalls == 1) FBLOG("hw vblank: first VBL from head %u's real vblank (period %llu abs)", me->fHead, me->vblPeriodAbs());
 }
 void NVRMNVDAFramebuffer::vblFire(thread_call_param_t p0, thread_call_param_t)
@@ -3104,7 +3129,11 @@ void NVRMNVDAFramebuffer::vblFire(thread_call_param_t p0, thread_call_param_t)
     }
     {   uint64_t nowv = 0; clock_get_uptime(&nowv); const uint64_t per = me->vblPeriodAbs();
         const bool hwLive = me->fHwVblLast && nowv - me->fHwVblLast < 2 * per;
-        if (!hwLive && me->fVbl.proc) { me->fVbl.proc(me->fVbl.target, me->fVbl.ref); me->fVblCalls++; } }
+        if (!hwLive && me->fVbl.proc) {
+            nmFlicker(NM_TIMER_VBLANK, me->fHead, 0, 0, nullptr, nullptr, 0, per, me->fHwVblCb != nullptr);
+            me->fVbl.proc(me->fVbl.target, me->fVbl.ref);
+            me->fVblCalls++;
+        } }
     uint64_t period = 0, now = 0;
     period = me->vblPeriodAbs();
     clock_get_uptime(&now);
