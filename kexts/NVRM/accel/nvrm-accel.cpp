@@ -133,10 +133,13 @@ static volatile SInt64 gCntVmAlloc, gCntVmAllocBytes, gCntVmDealloc, gCntVmDeall
                        gCntResNew, gCntResFree, gCntMapCommit, gCntMapRelease, gCntMapFree;
 #include "../nvrm-flicker-trace.h"
 static int gNMHomeAfterCopy;
+static int gNMHomeSourceReady;
 static uint64_t gNMSequence;
 SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only display trace");
 SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_trace, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nmFlickerRead, "S,NMFlickerRecord", "Root-only display trace snapshot");
 SYSCTL_INT(_debug, OID_AUTO, nvaccel_home_after_copy, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMHomeAfterCopy, 0, "Copy and flush before returning the display to the owned scanout");
+SYSCTL_INT(_debug, OID_AUTO, nvaccel_home_source_ready, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMHomeSourceReady, 0,
+    "Hold the existing scanout when the replacement copy source has not become current");
 static void nvaccelInstallSysctl(void);
 static int gNvAccelArmed = 0;
 // 1 once the headless check restored the plugin name without arming (no NVIDIA display head). The Metal plugin reads it:
@@ -1483,10 +1486,10 @@ bool NVDisplayPipe::isTransactionComplete(IOAccelDisplayPipeTransaction2 *)
 }
 
 static void nvAccelSurfScanoutSync(IOSurface *s);
-static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence = 0);
+static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence = 0, bool allowUnready = true);
 static bool nvAccelIopIsAway(unsigned head);
 static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe, NMFlickerLink trace);
-static bool nvSurfWaitReady(unsigned int id);
+static bool nvSurfWaitReady(unsigned int id, bool discardOnTimeout = true);
 static bool nvAccelHybridImport(IOService *fb, unsigned head, IOSurface *s, NVVidMemory *vram);
 static bool nvAccelHybridDma(NVDisplayPipe *pipe, IOService *fb, unsigned head, IOSurface *s);
 static bool nvAccelHybridOwned(IOService *fb, unsigned head, const volatile unsigned int *src, unsigned w, unsigned h, unsigned pitch, bool from10, unsigned dpitch);
@@ -1558,10 +1561,13 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
         // stale, one-colour buffer on the panel every other frame: full-screen flicker, 5 of 40 flicker recordings
         // (1.13-1.14.1), nvaccel_iop_blank about half of every copied frame, never on machines whose frames all flip.
         // Such a frame now keeps the previous picture on the panel instead.
-        const bool rendered = nvSurfWaitReady(s->getSurfaceID());
+        const bool requireCurrent = copyFirst && __atomic_load_n(&gNMHomeSourceReady, __ATOMIC_RELAXED) &&
+                                    nvAccelIopIsAway(head);
+        const bool rendered = nvSurfWaitReady(s->getSurfaceID(), !requireCurrent);
         nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
-        if (!nvAccelSurfCopyReady(s, head, trace.sequence)) {
-            nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid);
+        if ((requireCurrent && !rendered) || !nvAccelSurfCopyReady(s, head, trace.sequence, !requireCurrent)) {
+            nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0,
+                      requireCurrent ? 2u : 0u);
             return kIOReturnSuccess;
         }
         const unsigned fmt = s->getPixelFormat();
@@ -1820,7 +1826,7 @@ static void nvSurfMark(unsigned int id, bool pending)
     IOLockUnlock(l);
     OSAddAtomic64(1, &gCntSurfMarks);
 }
-static bool nvSurfWaitReady(unsigned int id)
+static bool nvSurfWaitReady(unsigned int id, bool discardOnTimeout)
 {
     IOLock *l = gSurfPendLock;
     if (!l || !id || !gSurfGpuOn) return true;   // switched off: marks left from before never hold a swap
@@ -1832,7 +1838,11 @@ static bool nvSurfWaitReady(unsigned int id)
         unsigned i = 0;
         while (i < 32 && gSurfPend[i].id != id) i++;
         if (i == 32) break;
-        if (mach_absolute_time() >= deadline) { gSurfPend[i].id = 0; ready = false; break; }
+        if (mach_absolute_time() >= deadline) {
+            if (discardOnTimeout) gSurfPend[i].id = 0;
+            ready = false;
+            break;
+        }
         waited = true;
         IOLockSleepDeadline(l, gSurfPend, deadline, THREAD_UNINT);
     }
@@ -1898,6 +1908,7 @@ static void nvaccelInstallSysctl(void)
     sysctl_register_oid(&sysctl__debug_nvaccel_flicker_enable);
     sysctl_register_oid(&sysctl__debug_nvaccel_flicker_trace);
     sysctl_register_oid(&sysctl__debug_nvaccel_home_after_copy);
+    sysctl_register_oid(&sysctl__debug_nvaccel_home_source_ready);
     sysctl_register_oid(&sysctl__debug_nvaccelfb);
     sysctl_register_oid(&sysctl__debug_nvaccel_headless);
     sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc);       sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc_bytes);
@@ -2755,7 +2766,7 @@ static void nvAccelSurfScanoutSync(IOSurface *s)
 // page-off fails. At most 4 frames in a row are held back per head: a surface that never syncs is copied as before
 // rather than freezing the panel.
 static unsigned gIopCopyHeld[kNvMaxFB];
-static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence)
+static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence, bool allowUnready)
 {
     NVAccel *a = NVAccel::forDisplay();
     if (!s || !a) return true;
@@ -2783,7 +2794,7 @@ static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence)
         if (sequence) nmFlicker(NM_COPY_READY, head, sequence, id, nullptr, nullptr, 0, 0, 1);
         return true;
     }
-    if (++gIopCopyHeld[head] > 4) {
+    if (allowUnready && ++gIopCopyHeld[head] > 4) {
         gIopCopyHeld[head] = 0;
         if (sequence) nmFlicker(NM_COPY_READY, head, sequence, id, nullptr, nullptr, 0, 0, 0);
         return true;
