@@ -134,12 +134,18 @@ static volatile SInt64 gCntVmAlloc, gCntVmAllocBytes, gCntVmDealloc, gCntVmDeall
 #include "../nvrm-flicker-trace.h"
 static int gNMHomeAfterCopy;
 static int gNMHomeSourceReady;
+static int gNMSkipContendedCopy;
+static int gNMRequireDirectFence;
 static uint64_t gNMSequence;
 SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only display trace");
 SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_trace, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nmFlickerRead, "S,NMFlickerRecord", "Root-only display trace snapshot");
 SYSCTL_INT(_debug, OID_AUTO, nvaccel_home_after_copy, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMHomeAfterCopy, 0, "Copy and flush before returning the display to the owned scanout");
 SYSCTL_INT(_debug, OID_AUTO, nvaccel_home_source_ready, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMHomeSourceReady, 0,
     "Hold the existing scanout when the replacement copy source has not become current");
+SYSCTL_INT(_debug, OID_AUTO, nvaccel_skip_contended_copy, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMSkipContendedCopy, 0,
+    "Keep the current direct scanout on a transient accelerator lock miss");
+SYSCTL_INT(_debug, OID_AUTO, nvaccel_require_direct_fence, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMRequireDirectFence, 0,
+    "Keep the current scanout when the replacement direct flip has an unconfirmed GPU write");
 static void nvaccelInstallSysctl(void);
 static int gNvAccelArmed = 0;
 // 1 once the headless check restored the plugin name without arming (no NVIDIA display head). The Metal plugin reads it:
@@ -1909,6 +1915,8 @@ static void nvaccelInstallSysctl(void)
     sysctl_register_oid(&sysctl__debug_nvaccel_flicker_trace);
     sysctl_register_oid(&sysctl__debug_nvaccel_home_after_copy);
     sysctl_register_oid(&sysctl__debug_nvaccel_home_source_ready);
+    sysctl_register_oid(&sysctl__debug_nvaccel_skip_contended_copy);
+    sysctl_register_oid(&sysctl__debug_nvaccel_require_direct_fence);
     sysctl_register_oid(&sysctl__debug_nvaccelfb);
     sysctl_register_oid(&sysctl__debug_nvaccel_headless);
     sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc);       sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc_bytes);
@@ -2525,6 +2533,13 @@ static bool nvAccelIopAsyncBusy(const void *pipe)
         if (gIopAs[h].pipe == pipe && __atomic_load_n(&gIopAs[h].busy, __ATOMIC_ACQUIRE)) return true;
     return false;
 }
+static bool nvAccelIopWaitRender(IOSurface *s, unsigned head, const NMFlickerLink &trace)
+{
+    const bool requireFence = __atomic_load_n(&gNMRequireDirectFence, __ATOMIC_RELAXED) != 0;
+    const bool rendered = nvSurfWaitReady(s->getSurfaceID(), !requireFence);
+    nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+    return rendered || !requireFence;
+}
 static void nvAccelIopAsyncRun(void *p0, void *)
 {
     NVIopAsync *e = (NVIopAsync *)p0;
@@ -2534,14 +2549,19 @@ static void nvAccelIopAsyncRun(void *p0, void *)
   again:
     const NMFlickerLink trace = e->trace;
     nmFlicker(NM_WORKER, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, trace.address, e->f.allocationCookie);
-    const bool rendered = nvSurfWaitReady(s->getSurfaceID());
-    nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
-    const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
-    IOReturn rr = sym ? e->fb->callPlatformFunction(sym, false, &e->f, trace.sequence ? const_cast<NMFlickerLink *>(&trace) : nullptr, nullptr, nullptr) : kIOReturnNoMemory;
-    nmFlicker(NM_FLIP_RETURN, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, trace.address, e->f.allocationCookie, static_cast<uint32_t>(rr));
-    if (sym) sym->release();
+    const bool ready = nvAccelIopWaitRender(s, head, trace);
+    IOReturn rr = kIOReturnNotReady;
+    if (ready) {
+        const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
+        rr = sym ? e->fb->callPlatformFunction(sym, false, &e->f, trace.sequence ? const_cast<NMFlickerLink *>(&trace) : nullptr, nullptr, nullptr) : kIOReturnNoMemory;
+        nmFlicker(NM_FLIP_RETURN, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, trace.address, e->f.allocationCookie, static_cast<uint32_t>(rr));
+        if (sym) sym->release();
+    }
     const int outcome = nvAccelFlipOutcome(rr);
-    if (outcome == kNvFlipShown) {
+    if (!ready) {
+        nmFlicker(NM_DIRECT_HELD, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, 0, e->f.allocationCookie);
+        ((OSObject *)s)->release();
+    } else if (outcome == kNvFlipShown) {
         gIopAsyncRefuseRun = 0;
         if (gIopFlipPrev[head]) {
             if (trace.sequence) nmFlicker(NM_ACCEL_RETIRE, head, trace.sequence, gIopFlipPrev[head]->getSurfaceID());
@@ -2642,7 +2662,12 @@ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pip
     if (cacheHit) {
         OSAddAtomic64(1, &gCntIopFlipHit);
     } else {
-        if (!nvFamLock(a, true)) return nvAccelIopFlipNo(3, trace);
+        if (!nvFamLock(a, true)) {
+            nvAccelIopFlipNo(3, trace);
+            if (!__atomic_load_n(&gNMSkipContendedCopy, __ATOMIC_RELAXED) || !nvAccelIopIsAway(head)) return false;
+            nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, 3);
+            return true;
+        }
         void *cache = _ZN22IOGraphicsAccelerator223deviceCacheForIOSurfaceEP9IOSurfacej((void *)a, (void *)s, 0);
         OSObject *ctx = cache ? *(OSObject *volatile *)((unsigned char *)cache + 0x20) : nullptr;
         res = OSDynamicCast(NVResource, ctx);
@@ -2674,8 +2699,10 @@ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pip
     f.version = NVRM_FLIP_ABI_VERSION; f.kapiMemory = kmem; f.allocationCookie = vm->fAllocationCookie; f.width = (unsigned)W; f.height = (unsigned)H; f.pitch = (unsigned)P;
     nmFlicker(NM_BACKING, head, trace.sequence, trace.sid, kmem, vm, 0, f.allocationCookie, cacheHit);
     if (gIopAsync && pipe) return nvAccelIopAsyncStart(pipe, fb, head, s, &f, trace);
-    const bool rendered = nvSurfWaitReady(s->getSurfaceID());
-    nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+    if (!nvAccelIopWaitRender(s, head, trace)) {
+        nmFlicker(NM_DIRECT_HELD, head, trace.sequence, trace.sid, kmem, nullptr, 0, f.allocationCookie);
+        return true;
+    }
     const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
     IOReturn rr = sym ? fb->callPlatformFunction(sym, false, &f, trace.sequence ? &trace : nullptr, nullptr, nullptr) : kIOReturnNoMemory;
     if (sym) sym->release();
