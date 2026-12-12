@@ -1,0 +1,677 @@
+--- a/kexts/NVRM/accel/nvrm-accel.cpp
++++ b/kexts/NVRM/accel/nvrm-accel.cpp
+@@ -131,6 +131,12 @@
+ }
+ static volatile SInt64 gCntVmAlloc, gCntVmAllocBytes, gCntVmDealloc, gCntVmDeallocBytes, gCntVmRefused,
+                        gCntResNew, gCntResFree, gCntMapCommit, gCntMapRelease, gCntMapFree;
++#include "../nvrm-flicker-trace.h"
++static int gNMHomeAfterCopy;
++static uint64_t gNMSequence;
++SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only display trace");
++SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_trace, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nmFlickerRead, "S,NMFlickerRecord", "Root-only display trace snapshot");
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_home_after_copy, CTLFLAG_RW | CTLFLAG_LOCKED, &gNMHomeAfterCopy, 0, "Copy and flush before returning the display to the owned scanout");
+ static void nvaccelInstallSysctl(void);
+ static int gNvAccelArmed = 0;
+ // 1 once the headless check restored the plugin name without arming (no NVIDIA display head). The Metal plugin reads it:
+@@ -1477,8 +1483,9 @@
+ }
+ 
+ static void nvAccelSurfScanoutSync(IOSurface *s);
+-static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head);
+-static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe);
++static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence = 0);
++static bool nvAccelIopIsAway(unsigned head);
++static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe, NMFlickerLink trace);
+ static bool nvSurfWaitReady(unsigned int id);
+ static bool nvAccelHybridImport(IOService *fb, unsigned head, IOSurface *s, NVVidMemory *vram);
+ static bool nvAccelHybridDma(NVDisplayPipe *pipe, IOService *fb, unsigned head, IOSurface *s);
+@@ -1487,7 +1494,7 @@
+ static bool nvAccelFlatHeld(NVDisplayPipe *pipe, unsigned head, IOSurface *s);
+ static struct nmh_shadow *nvAccelHybridShadow(unsigned head, unsigned w, unsigned h);
+ static void nvAccelHybridHome(IOService *fb, unsigned head);
+-static void nvAccelIopHome(IOService *fb, unsigned head);
++static void nvAccelIopHome(IOService *fb, unsigned head, NMFlickerLink trace, const NVRMVramRequest *copied = nullptr);
+ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
+ {
+     if (!gNvIop) return (IOReturn)0xe00002c7;
+@@ -1499,6 +1506,13 @@
+ 
+     IOSurface *s  = txn->getPlaneIOSurface(0, 0);
+     OSObject  *ro = txn->getPlaneResource(0, 0);
++    NMFlickerLink trace = {};
++    if (nmFlickerEnabled()) {
++        trace = {__atomic_add_fetch(&gNMSequence, 1, __ATOMIC_RELAXED), 0, s ? s->getSurfaceID() : 0, head};
++        nmFlicker(NM_PRESENT, head, trace.sequence, trace.sid, ro, fb);
++    }
++    const bool copyFirst = __atomic_load_n(&gNMHomeAfterCopy, __ATOMIC_RELAXED) &&
++                           fb->metaCast("NVRMNVDAFramebuffer");
+     if (!s && !ro) { OSAddAtomic64(1, &gCntIopEmpty); return kIOReturnSuccess; }
+ 
+     const volatile unsigned int *src = nullptr; unsigned w = 0, h = 0, pitch = 0; bool fromRes = false, from10 = false;
+@@ -1529,7 +1543,7 @@
+         // a frame of one flat colour, held back: the previous picture stays (nmflatskip)
+         OSAddAtomic64(1, &gCntFlatHeld);
+         return kIOReturnSuccess;
+-    } else if (s && nvAccelIopFlip(fb, head, s, this)) {
++    } else if (s && nvAccelIopFlip(fb, head, s, this, trace)) {
+         OSAddAtomic64(1, &gCntIopSrcSurf); OSAddAtomic64(1, &gCntIopOk); OSAddAtomic64(1, &gCntIopOkHead[head]);
+         return kIOReturnSuccess;
+     } else if (s && gNmHybrid >= NMH_DMA && nvAccelHybridDma(this, fb, head, s)) {
+@@ -1544,8 +1558,12 @@
+         // stale, one-colour buffer on the panel every other frame: full-screen flicker, 5 of 40 flicker recordings
+         // (1.13-1.14.1), nvaccel_iop_blank about half of every copied frame, never on machines whose frames all flip.
+         // Such a frame now keeps the previous picture on the panel instead.
+-        nvSurfWaitReady(s->getSurfaceID());   // a copied frame is read here, so its GPU work must be done first
+-        if (!nvAccelSurfCopyReady(s, head)) return kIOReturnSuccess;
++        const bool rendered = nvSurfWaitReady(s->getSurfaceID());
++        nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
++        if (!nvAccelSurfCopyReady(s, head, trace.sequence)) {
++            nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid);
++            return kIOReturnSuccess;
++        }
+         const unsigned fmt = s->getPixelFormat();
+         from10 = (fmt == NV_IOP_FMT_L10R);   // nv_iop_pixel.h: narrowed to the 8-bit scanout (or swapped into a 30-bit one) while copying
+         if (fmt != NV_IOP_FMT_BGRA && !from10 && fmt != NV_IOP_FMT_RGHA) NVIOP_FAIL(kIOReturnUnsupported, "surface 0x%x format 0x%08x is not BGRA, l10r or RGhA", s->getSurfaceID(), fmt);
+@@ -1571,7 +1589,14 @@
+     if (ret != kIOReturnSuccess || !q.kva || q.pitch < 4 || !q.height) NVIOP_FAIL(kIOReturnNotReady, "framebuffer would not describe its scanout (0x%x kva %p pitch %u)", (unsigned)ret, q.kva, q.pitch);
+     if (w != q.width || h != q.height) NVIOP_FAIL(kIOReturnBadArgument, "source %ux%u is not the scanout's %ux%u", w, h, q.width, q.height);
+ 
+-    nvAccelIopHome(fb, head);
++    trace.address = q.phys;
++    if (copyFirst && nvAccelIopAsyncBusy(this)) {
++        nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, 1);
++        return kIOReturnSuccess;
++    }
++    const bool switchingHome = copyFirst && nvAccelIopIsAway(head);
++    if (!copyFirst) nvAccelIopHome(fb, head, trace);
++    nmFlicker(NM_COPY_START, head, trace.sequence, trace.sid, q.handle, src ? const_cast<const unsigned int *>(src) : nullptr, q.phys);
+     // The framebuffer says in the reply when its scanout is 30-bit (X2B10G10R10): a 10-bit mode set (NVRM_VRAM_SCANOUT_30BIT).
+     const int dst30 = (q.flags & NVRM_VRAM_SCANOUT_30BIT) != 0;
+     const unsigned bppSrc = NV_IOP_BYTES_PER_PIXEL(srcFmt);
+@@ -1605,6 +1630,9 @@
+         (void)nv_iop_convert_row(dp, sp, w, srcFmt, dst30);
+     }
+     }
++    if (switchingHome) __asm__ __volatile__("sfence" ::: "memory");
++    nmFlicker(NM_COPY_DONE, head, trace.sequence, trace.sid, q.handle, nullptr, q.phys);
++    if (switchingHome) nvAccelIopHome(fb, head, trace, &q);
+     (void)bppSrc;
+     if (dst30) OSAddAtomic64(1, &gCntIop30);
+     if (srcFmt == NV_IOP_FMT_RGHA) OSAddAtomic64(1, &gCntIopHalf);
+@@ -1782,8 +1810,10 @@
+     }
+     if (pending) {
+         if (slot == 32) slot = oldest;   // 32 surfaces in flight at once is not a compositor; the oldest mark goes
++        nmFlicker(NM_GPU_MARK, UINT32_MAX, gSurfPendSeq + 1, id, nullptr, nullptr, 0, gSurfPend[slot].id, 1);
+         gSurfPend[slot].id = id; gSurfPend[slot].seq = ++gSurfPendSeq;
+     } else if (slot < 32 && gSurfPend[slot].id == id) {
++        nmFlicker(NM_GPU_MARK, UINT32_MAX, gSurfPend[slot].seq, id);
+         gSurfPend[slot].id = 0;
+         IOLockWakeup(l, gSurfPend, false);
+     }
+@@ -1864,6 +1894,10 @@
+     sysctl_register_oid(&sysctl__debug_nmxaccel_headless);
+     gSysctlInstalled = true;
+ #else
++    nmFlickerInit();
++    sysctl_register_oid(&sysctl__debug_nvaccel_flicker_enable);
++    sysctl_register_oid(&sysctl__debug_nvaccel_flicker_trace);
++    sysctl_register_oid(&sysctl__debug_nvaccel_home_after_copy);
+     sysctl_register_oid(&sysctl__debug_nvaccelfb);
+     sysctl_register_oid(&sysctl__debug_nvaccel_headless);
+     sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc);       sysctl_register_oid(&sysctl__debug_nvaccel_vm_alloc_bytes);
+@@ -2386,7 +2420,12 @@
+ static IOSurface *gIopFlipFront[kNvMaxFB], *gIopFlipPrev[kNvMaxFB];
+ static bool gIopFlipped[kNvMaxFB];
+ static unsigned gIopFlipLogs;
+-static bool nvAccelIopFlipNo(int why) { OSAddAtomic64(1, &gCntIopFlipNo[why & 7]); return false; }
++static bool nvAccelIopFlipNo(unsigned why, const NMFlickerLink &trace)
++{
++    OSAddAtomic64(1, &gCntIopFlipNo[why & 7]);
++    if (trace.sequence) nmFlicker(NM_FLIP_FALLBACK, trace.pipe, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, why);
++    return false;
++}
+ struct NVIopFlipCache { IOSurface *s; NVResource *res; NVVidMemory *vm; void *kmem; unsigned long long bytes; unsigned long long use; };
+ static NVIopFlipCache gIopFlipCache[8];
+ static IOSimpleLock *gIopFlipCacheLock;
+@@ -2440,7 +2479,7 @@
+ // next/nextF: one frame WindowServer presented while the previous flip was still in flight past the bound, taken by
+ // the worker as soon as that flip lands (guarded by gIopAsLock, like busy's clearing).
+ struct NVIopAsync { void *pipe; IOService *fb; IOSurface *s; struct NVRMFlipRequest f; volatile SInt32 busy; struct thread_call *call;
+-                    IOSurface *next; struct NVRMFlipRequest nextF; };
++                    IOSurface *next; struct NVRMFlipRequest nextF; NMFlickerLink trace, nextTrace; };
+ static NVIopAsync gIopAs[kNvMaxFB];
+ static SInt32 gIopAsyncRefuseRun;
+ // WindowServer's next present waits here while the previous asynchronous flip is still on its way to the panel. It
+@@ -2480,16 +2519,24 @@
+     NVIopAsync *e = (NVIopAsync *)p0;
+     const unsigned head = (unsigned)(e - gIopAs);
+     IOSurface *s = e->s; e->s = nullptr;
++    void *const pipe = e->pipe;
+   again:
+-    nvSurfWaitReady(s->getSurfaceID());   // WindowServer did not wait for this composite; the flip does, off its thread
++    const NMFlickerLink trace = e->trace;
++    nmFlicker(NM_WORKER, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, trace.address, e->f.allocationCookie);
++    const bool rendered = nvSurfWaitReady(s->getSurfaceID());
++    nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+     const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
+-    IOReturn rr = sym ? e->fb->callPlatformFunction(sym, false, &e->f, nullptr, nullptr, nullptr) : kIOReturnNoMemory;
++    IOReturn rr = sym ? e->fb->callPlatformFunction(sym, false, &e->f, trace.sequence ? const_cast<NMFlickerLink *>(&trace) : nullptr, nullptr, nullptr) : kIOReturnNoMemory;
++    nmFlicker(NM_FLIP_RETURN, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, trace.address, e->f.allocationCookie, static_cast<uint32_t>(rr));
+     if (sym) sym->release();
+     const int outcome = nvAccelFlipOutcome(rr);
+     if (outcome == kNvFlipShown) {
+         gIopAsyncRefuseRun = 0;
+-        if (gIopFlipPrev[head]) ((OSObject *)gIopFlipPrev[head])->release();
+-        gIopFlipPrev[head] = gIopFlipFront[head]; gIopFlipFront[head] = s; gIopFlipped[head] = true;
++        if (gIopFlipPrev[head]) {
++            if (trace.sequence) nmFlicker(NM_ACCEL_RETIRE, head, trace.sequence, gIopFlipPrev[head]->getSurfaceID());
++            ((OSObject *)gIopFlipPrev[head])->release();
++        }
++        gIopFlipPrev[head] = gIopFlipFront[head]; gIopFlipFront[head] = s; __atomic_store_n(&gIopFlipped[head], true, __ATOMIC_RELEASE);
+         const SInt64 n = OSAddAtomic64(1, &gCntIopFlip); OSAddAtomic64(1, &gCntIopAsync);
+         if (n < 4 || n == 600 || (n & 0xffff) == 0)
+             ALOG("iop: ASYNC swap #%lld head %u: surface 0x%x %ux%u pitch %u scanned out of its own VRAM (flipResult %d)",
+@@ -2514,16 +2561,17 @@
+     if (gIopAsLock) {
+         IOLockLock(gIopAsLock);
+         queued = e->next; e->next = nullptr;
+-        if (queued) { for (unsigned i = 0; i < sizeof e->f; i++) ((volatile unsigned char *)&e->f)[i] = ((const volatile unsigned char *)&e->nextF)[i]; }
++        if (queued) { e->trace = e->nextTrace; for (unsigned i = 0; i < sizeof e->f; i++) ((volatile unsigned char *)&e->f)[i] = ((const volatile unsigned char *)&e->nextF)[i]; }
+         else { __atomic_store_n(&e->busy, 0, __ATOMIC_RELEASE); IOLockWakeup(gIopAsLock, (event_t)&e->busy, false); }
+         IOLockUnlock(gIopAsLock);
+     } else {
+         __atomic_store_n(&e->busy, 0, __ATOMIC_RELEASE);
+     }
+-    _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(e->pipe, nullptr);
++    nmFlicker(NM_TRANSACTION_DONE, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, static_cast<uint32_t>(rr));
++    _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(pipe, nullptr);
+     if (queued) { s = queued; goto again; }
+ }
+-static bool nvAccelIopAsyncStart(void *pipe, IOService *fb, unsigned head, IOSurface *s, const struct NVRMFlipRequest *f)
++static bool nvAccelIopAsyncStart(void *pipe, IOService *fb, unsigned head, IOSurface *s, const struct NVRMFlipRequest *f, NMFlickerLink trace)
+ {
+     NVIopAsync *e = &gIopAs[head];
+     if (!gIopAsLock) { IOLock *l = IOLockAlloc(); if (l && !OSCompareAndSwapPtr(nullptr, l, (void *volatile *)&gIopAsLock)) IOLockFree(l); }
+@@ -2547,6 +2595,8 @@
+             IOSurface *old = e->next;
+             ((OSObject *)s)->retain();
+             e->next = s;
++            e->nextTrace = trace;
++            nmFlicker(NM_QUEUE, head, trace.sequence, trace.sid, f->kapiMemory, nullptr, trace.address, f->allocationCookie, 1);
+             for (unsigned i = 0; i < sizeof *f; i++) ((volatile unsigned char *)&e->nextF)[i] = ((const unsigned char *)f)[i];
+             IOLockUnlock(gIopAsLock);
+             if (old) { OSAddAtomic64(1, &gCntIopAsyncDrop); ((OSObject *)old)->release(); }
+@@ -2561,25 +2611,27 @@
+     if (!e->call) e->call = thread_call_allocate(nvAccelIopAsyncRun, e);
+     if (!e->call) return false;
+     ((OSObject *)s)->retain();
+-    e->pipe = pipe; e->fb = fb; e->s = s;
++    e->pipe = pipe; e->fb = fb; e->s = s; e->trace = trace;
++    nmFlicker(NM_QUEUE, head, trace.sequence, trace.sid, f->kapiMemory, nullptr, trace.address, f->allocationCookie);
+     for (unsigned i = 0; i < sizeof *f; i++) ((volatile unsigned char *)&e->f)[i] = ((const unsigned char *)f)[i];
+     __atomic_store_n(&e->busy, 1, __ATOMIC_RELEASE);
+     thread_call_enter(e->call);
+     return true;
+ }
+-static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe)
++static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe, NMFlickerLink trace)
+ {
+     if (!gIopFlip || !fb || !s || head >= kNvMaxFB) return false;
+     // zero-copy scan-out is an NVIDIA display-engine flip; another vendor's panel (NMIntelFB) always takes the copy
+     if (!fb->metaCast("NVRMNVDAFramebuffer")) return false;
+     NVAccel *a = NVAccel::forDisplay();
+-    if (!a) return nvAccelIopFlipNo(1);
+-    if (s->getPixelFormat() != 0x42475241u) return nvAccelIopFlipNo(2);
++    if (!a) return nvAccelIopFlipNo(1, trace);
++    if (s->getPixelFormat() != 0x42475241u) return nvAccelIopFlipNo(2, trace);
+     NVResource *res = nullptr; NVVidMemory *vm = nullptr; void *kmem = nullptr; unsigned long long bytes = 0;
+-    if (nvAccelIopCacheGet(s, &res, &vm, &kmem, &bytes)) {
++    const bool cacheHit = nvAccelIopCacheGet(s, &res, &vm, &kmem, &bytes);
++    if (cacheHit) {
+         OSAddAtomic64(1, &gCntIopFlipHit);
+     } else {
+-        if (!nvFamLock(a, true)) return nvAccelIopFlipNo(3);
++        if (!nvFamLock(a, true)) return nvAccelIopFlipNo(3, trace);
+         void *cache = _ZN22IOGraphicsAccelerator223deviceCacheForIOSurfaceEP9IOSurfacej((void *)a, (void *)s, 0);
+         OSObject *ctx = cache ? *(OSObject *volatile *)((unsigned char *)cache + 0x20) : nullptr;
+         res = OSDynamicCast(NVResource, ctx);
+@@ -2593,8 +2645,8 @@
+     }
+     volatile unsigned short *valid = res ? *(unsigned short *volatile *)((volatile unsigned char *)res + kNvResValid) : nullptr;
+     const bool vramNewest = valid && (valid[6] & 1u);
+-    if (!kmem) return nvAccelIopFlipNo(4);
+-    if (!vramNewest) return nvAccelIopFlipNo(5);
++    if (!kmem) return nvAccelIopFlipNo(4, trace);
++    if (!vramNewest) return nvAccelIopFlipNo(5, trace);
+     // Checked against the allocation this flip submits (vm, resolved above and cached), not re-resolved from the
+     // resource: this runs outside the family lock, and the record must describe the VRAM that is about to be scanned.
+     if (!nvAccelIopVramFlippable(vramNewest, nvAccelPluginWrote(res->fPluginWroteCookie, vm->fAllocationCookie))) {
+@@ -2602,32 +2654,43 @@
+         if (n < 4 || (n & 0xfff) == 0)
+             ALOG("iop: surface 0x%x: VRAM marked newest but the plugin never wrote it -- copying its system memory instead of flipping (%lld so far)",
+                  s->getSurfaceID(), (long long)n + 1);
++        if (trace.sequence) nmFlicker(NM_FLIP_FALLBACK, head, trace.sequence, trace.sid, kmem, vm, 0, 0, 8);
+         return false;
+     }
+     const unsigned long long W = s->getWidth(), H = s->getHeight(), P = s->getBytesPerRow();
+-    if (!W || !H || P < 4 * W || H * P > bytes) return nvAccelIopFlipNo(6);
++    if (!W || !H || P < 4 * W || H * P > bytes) return nvAccelIopFlipNo(6, trace);
+     struct NVRMFlipRequest f; nvSVZero(&f, sizeof f);
+     f.version = NVRM_FLIP_ABI_VERSION; f.kapiMemory = kmem; f.allocationCookie = vm->fAllocationCookie; f.width = (unsigned)W; f.height = (unsigned)H; f.pitch = (unsigned)P;
+-    if (gIopAsync && pipe) return nvAccelIopAsyncStart(pipe, fb, head, s, &f);
+-    nvSurfWaitReady(s->getSurfaceID());
++    nmFlicker(NM_BACKING, head, trace.sequence, trace.sid, kmem, vm, 0, f.allocationCookie, cacheHit);
++    if (gIopAsync && pipe) return nvAccelIopAsyncStart(pipe, fb, head, s, &f, trace);
++    const bool rendered = nvSurfWaitReady(s->getSurfaceID());
++    nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+     const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
+-    IOReturn rr = sym ? fb->callPlatformFunction(sym, false, &f, nullptr, nullptr, nullptr) : kIOReturnNoMemory;
++    IOReturn rr = sym ? fb->callPlatformFunction(sym, false, &f, trace.sequence ? &trace : nullptr, nullptr, nullptr) : kIOReturnNoMemory;
+     if (sym) sym->release();
++    nmFlicker(NM_FLIP_RETURN, head, trace.sequence, trace.sid, kmem, nullptr, trace.address, f.allocationCookie, static_cast<uint32_t>(rr));
+     if (nvAccelFlipOutcome(rr) == kNvFlipKept) { OSAddAtomic64(1, &gCntIopLate); return true; }
+     if (nvAccelFlipOutcome(rr) == kNvFlipAsleep) return true;   // display asleep: nothing to show, nothing to copy   // the frame on the panel stays
+     if (rr != kIOReturnSuccess) {
+         if (gIopFlipLogs < 8) { gIopFlipLogs++; ALOG("iop: flip REFUSED (0x%x, flipResult %d) head %u %llux%llu pitch %llu -- copying",
+                                                      (unsigned)rr, f.flipResult, head, W, H, P); }
+-        return nvAccelIopFlipNo(7);
++        return nvAccelIopFlipNo(7, trace);
+     }
+     ((OSObject *)s)->retain();
+-    if (gIopFlipPrev[head]) ((OSObject *)gIopFlipPrev[head])->release();
+-    gIopFlipPrev[head] = gIopFlipFront[head]; gIopFlipFront[head] = s; gIopFlipped[head] = true;
++    if (gIopFlipPrev[head]) {
++        if (trace.sequence) nmFlicker(NM_ACCEL_RETIRE, head, trace.sequence, gIopFlipPrev[head]->getSurfaceID());
++        ((OSObject *)gIopFlipPrev[head])->release();
++    }
++    gIopFlipPrev[head] = gIopFlipFront[head]; gIopFlipFront[head] = s; __atomic_store_n(&gIopFlipped[head], true, __ATOMIC_RELEASE);
+     const SInt64 n = OSAddAtomic64(1, &gCntIopFlip);
+     if (n < 4 || n == 600 || (n & 0xffff) == 0)
+         ALOG("iop: zero-copy swap #%lld head %u: surface 0x%x %llux%llu pitch %llu scanned out of its own VRAM (flipResult %d)",
+              (long long)n + 1, head, s->getSurfaceID(), W, H, P, f.flipResult);
+     return true;
++}
++static bool nvAccelIopIsAway(unsigned head)
++{
++    return head < kNvMaxFB && __atomic_load_n(&gIopFlipped[head], __ATOMIC_ACQUIRE);
+ }
+ static int nvaccel_crc_sysctl SYSCTL_HANDLER_ARGS
+ {
+@@ -2651,20 +2714,22 @@
+     int out = (int)v;
+     return sysctl_handle_int(oidp, &out, 0, req);
+ }
+-static void nvAccelIopHome(IOService *fb, unsigned head)
+-{
+-    if (!fb || head >= kNvMaxFB || !gIopFlipped[head] || !fb->metaCast("NVRMNVDAFramebuffer")) return;
++static void nvAccelIopHome(IOService *fb, unsigned head, NMFlickerLink trace, const NVRMVramRequest *copied)
++{
++    if (!fb || !nvAccelIopIsAway(head) || !fb->metaCast("NVRMNVDAFramebuffer")) return;
+     struct NVRMFlipRequest f; nvSVZero(&f, sizeof f);
+     f.version = NVRM_FLIP_ABI_VERSION; f.flags = 1u;
++    if (copied) { f.width = copied->width; f.height = copied->height; f.pitch = copied->pitch; }
+     const OSSymbol *sym = OSSymbol::withCStringNoCopy("nvFlipToSurfacePure");
+-    IOReturn rr = sym ? fb->callPlatformFunction(sym, false, &f, nullptr, nullptr, nullptr) : kIOReturnNoMemory;
++    IOReturn rr = sym ? fb->callPlatformFunction(sym, false, &f, trace.sequence ? &trace : nullptr, const_cast<NVRMVramRequest *>(copied), nullptr) : kIOReturnNoMemory;
+     if (sym) sym->release();
++    nmFlicker(NM_HOME_RETURN, head, trace.sequence, trace.sid, copied ? copied->handle : nullptr, nullptr, trace.address, 0, static_cast<uint32_t>(rr));
+     OSAddAtomic64(1, &gCntIopFlipHome);
+     // Busy: the flip before HOME is still landing and HOME was not submitted, so the panel is not home yet and the
+     // next copied frame tries again. Clearing the flag here left every later copy offscreen behind that flip.
+-    if (rr == kIOReturnBusy) return;
++    if (rr == kIOReturnBusy || (copied && rr != kIOReturnSuccess)) return;
+     if (rr != kIOReturnSuccess && gIopFlipLogs < 8) { gIopFlipLogs++; ALOG("iop: HOME flip refused (0x%x) head %u", (unsigned)rr, head); }
+-    gIopFlipped[head] = false;
++    __atomic_store_n(&gIopFlipped[head], false, __ATOMIC_RELEASE);
+ }
+ static void nvAccelSurfScanoutSync(IOSurface *s)
+ {
+@@ -2690,7 +2755,7 @@
+ // page-off fails. At most 4 frames in a row are held back per head: a surface that never syncs is copied as before
+ // rather than freezing the panel.
+ static unsigned gIopCopyHeld[kNvMaxFB];
+-static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head)
++static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence)
+ {
+     NVAccel *a = NVAccel::forDisplay();
+     if (!s || !a) return true;
+@@ -2713,8 +2778,16 @@
+         }
+     }
+     if (head >= kNvMaxFB) return true;
+-    if (ready) { gIopCopyHeld[head] = 0; return true; }
+-    if (++gIopCopyHeld[head] > 4) { gIopCopyHeld[head] = 0; return true; }
++    if (ready) {
++        gIopCopyHeld[head] = 0;
++        if (sequence) nmFlicker(NM_COPY_READY, head, sequence, id, nullptr, nullptr, 0, 0, 1);
++        return true;
++    }
++    if (++gIopCopyHeld[head] > 4) {
++        gIopCopyHeld[head] = 0;
++        if (sequence) nmFlicker(NM_COPY_READY, head, sequence, id, nullptr, nullptr, 0, 0, 0);
++        return true;
++    }
+     OSAddAtomic64(1, &gCntIopCopySkip);
+     return false;
+ }
+--- /dev/null
++++ b/kexts/NVRM/nvrm-flicker-trace.h
+@@ -0,0 +1,81 @@
++#pragma once
++
++// Included once per kext. Addresses stay in a privileged, opt-in snapshot.
++enum NMFlickerEvent : uint32_t {
++    NM_PRESENT = 1, NM_BACKING, NM_QUEUE, NM_WORKER, NM_RENDER_READY, NM_FLIP_RETURN,
++    NM_TRANSACTION_DONE, NM_COPY_READY, NM_COPY_START, NM_COPY_DONE, NM_HOME_RETURN,
++    NM_ACCEL_RETIRE, NM_RELEASE, NM_CACHE_HIT, NM_CACHE_NEW, NM_CACHE_EVICT,
++    NM_COMMIT, NM_ACCEPT, NM_LATCH, NM_FLIP_EVENT, NM_REQUEST, NM_COPY_HELD, NM_GRANT, NM_GPU_MARK, NM_FLIP_FALLBACK, NM_TOPOLOGY
++};
++struct NMFlickerRecord {
++    uint64_t serial, ticks, sequence, memory, surface, address, cookie;
++    uint32_t event, head, sid, detail;
++};
++static_assert(sizeof(NMFlickerRecord) == 72, "Trace export layout");
++struct NMFlickerLink {
++    uint64_t sequence, address;
++    uint32_t sid, pipe;
++};
++static constexpr unsigned kNMFlickerCapacity = 4096;
++static NMFlickerRecord gNMFlicker[kNMFlickerCapacity];
++static uint64_t gNMFlickerSerial;
++static int gNMFlickerEnable;
++static IOSimpleLock *gNMFlickerLock;
++static bool nmFlickerEnabled()
++{
++    return __atomic_load_n(&gNMFlickerEnable, __ATOMIC_RELAXED) != 0;
++}
++static void nmFlickerInit()
++{
++    if (gNMFlickerLock) return;
++    IOSimpleLock *lock = IOSimpleLockAlloc();
++    if (lock && !OSCompareAndSwapPtr(nullptr, lock, (void *volatile *)&gNMFlickerLock)) IOSimpleLockFree(lock);
++}
++static void nmFlicker(NMFlickerEvent event, unsigned head, uint64_t sequence = 0, unsigned sid = 0,
++                      const void *memory = nullptr, const void *surface = nullptr,
++                      uint64_t address = 0, uint64_t cookie = 0, uint32_t detail = 0)
++{
++    if (!nmFlickerEnabled() || !gNMFlickerLock) return;
++    IOInterruptState state = IOSimpleLockLockDisableInterrupt(gNMFlickerLock);
++    uint64_t serial = ++gNMFlickerSerial;
++    NMFlickerRecord &r = gNMFlicker[serial % kNMFlickerCapacity];
++    r.serial = serial; r.ticks = mach_absolute_time(); r.sequence = sequence;
++    r.memory = (uintptr_t)memory; r.surface = (uintptr_t)surface; r.address = address; r.cookie = cookie;
++    r.event = event; r.head = head; r.sid = sid; r.detail = detail;
++    IOSimpleLockUnlockEnableInterrupt(gNMFlickerLock, state);
++}
++static int nmFlickerEnableHandler SYSCTL_HANDLER_ARGS
++{
++    if (kauth_getuid() != 0) return EPERM;
++    int value = __atomic_load_n(&gNMFlickerEnable, __ATOMIC_RELAXED);
++    int error = sysctl_handle_int(oidp, &value, 0, req);
++    if (error || !req->newptr) return error;
++    if (value != 0 && value != 1) return EINVAL;
++    if (!gNMFlickerLock) return ENOMEM;
++    __atomic_store_n(&gNMFlickerEnable, value, __ATOMIC_RELAXED);
++    return 0;
++}
++static int nmFlickerRead SYSCTL_HANDLER_ARGS
++{
++    if (kauth_getuid() != 0) return EPERM;
++    if (!gNMFlickerLock) return ENOMEM;
++    IOInterruptState state = IOSimpleLockLockDisableInterrupt(gNMFlickerLock);
++    uint64_t end = gNMFlickerSerial;
++    IOSimpleLockUnlockEnableInterrupt(gNMFlickerLock, state);
++    uint64_t begin = end > kNMFlickerCapacity ? end - kNMFlickerCapacity : 0;
++    if (!req->oldptr) { req->oldidx += kNMFlickerCapacity * sizeof(NMFlickerRecord); return 0; }
++    const size_t bytes = (end - begin) * sizeof(NMFlickerRecord);
++    if (!bytes) return 0;
++    auto *snapshot = static_cast<NMFlickerRecord *>(IOMalloc(bytes));
++    if (!snapshot) return ENOMEM;
++    unsigned count = 0;
++    for (uint64_t serial = begin + 1; serial <= end; ++serial) {
++        state = IOSimpleLockLockDisableInterrupt(gNMFlickerLock);
++        const NMFlickerRecord &r = gNMFlicker[serial % kNMFlickerCapacity];
++        if (r.serial == serial) snapshot[count++] = r;
++        IOSimpleLockUnlockEnableInterrupt(gNMFlickerLock, state);
++    }
++    int error = SYSCTL_OUT(req, snapshot, count * sizeof(*snapshot));
++    IOFree(snapshot, bytes);
++    return error;
++}
+--- a/kexts/NVRMFB/fb/nvrm-allocation-table.h
++++ b/kexts/NVRMFB/fb/nvrm-allocation-table.h
+@@ -5,22 +5,25 @@
+ #pragma once
+ // Calls must hold the shared display/allocation gate. A cookie never repeats.
+ template<class Memory, unsigned Capacity> class NVRMAllocationTable {
+-    struct Entry { Memory *memory; unsigned long long bytes, cookie; } entries[Capacity] = {};
++    struct Entry { Memory *memory; unsigned long long bytes, cookie, bar1; } entries[Capacity] = {};
+     unsigned long long nextCookie = 1;
+ public:
+-    unsigned long long insert(Memory *memory, unsigned long long bytes) {
++    unsigned long long insert(Memory *memory, unsigned long long bytes, unsigned long long bar1 = 0) {
+         if (!memory || !bytes || nextCookie == ~0ULL) return 0;
+         for (unsigned i = 0; i < Capacity; ++i) if (entries[i].memory == memory) return 0;
+         for (unsigned i = 0; i < Capacity; ++i) if (!entries[i].memory) {
+             const unsigned long long cookie = nextCookie++;
+-            entries[i] = {memory, bytes, cookie}; return cookie;
++            entries[i] = {memory, bytes, cookie, bar1}; return cookie;
+         }
+         return 0;
+     }
+-    unsigned long long size(Memory *memory, unsigned long long cookie) const {
++    unsigned long long size(Memory *memory, unsigned long long cookie, unsigned long long *bar1 = nullptr) const {
+         if (!memory || !cookie) return 0;
+         for (unsigned i = 0; i < Capacity; ++i)
+-            if (entries[i].memory == memory && entries[i].cookie == cookie) return entries[i].bytes;
++            if (entries[i].memory == memory && entries[i].cookie == cookie) {
++                if (bar1) *bar1 = entries[i].bar1;
++                return entries[i].bytes;
++            }
+         return 0;
+     }
+     bool remove(Memory *memory, unsigned long long cookie) {
+--- a/kexts/NVRMFB/fb/nvrm-fb.cpp
++++ b/kexts/NVRMFB/fb/nvrm-fb.cpp
+@@ -56,6 +56,7 @@
+ #include "../nvrm_off_bar.h"
+ #include "../nvrm_edp_backlight.h"
+ #include "nvrm-allocation-table.h"
++#include "../../NVRM/nvrm-flicker-trace.h"
+ static IORecursiveLock *startLock();
+ class NVRMCallReference {
+     OSObject *owner;
+@@ -758,8 +759,13 @@
+     unsigned    fFlipCacheN = 0, fFlipCount = 0, fFlipRejects = 0, fFlipEvict = 0;
+     struct NvKmsKapiSurface *fFrontSurf = nullptr;
+     static inline volatile SInt32 sFlipLatched[8] = {};
+-    bool flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h, unsigned pitch, int *rcOut, bool pure = false, UInt64 cookie = 0);
++    bool flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h, unsigned pitch, int *rcOut, bool pure = false, UInt64 cookie = 0,
++                      const NMFlickerLink *trace = nullptr, const NVRMVramRequest *copied = nullptr);
+     bool fSubmissionSeen = false, fSubmissionFaulted = false;
++    uint64_t fTraceFlip = 0, fTracePending = 0;
++    const NvKmsKapiSurface *fTracePendingSurface = nullptr;
++    NMFlickerLink fTraceLink = {};
++    UInt64 fTraceCookie = 0;
+     // When the tracked flip was committed, so a flip still pending can be told late (another period will do) from
+     // stuck (kFlipStuckUs since its submit, the head is faulted).
+     uint64_t fFlipSubmitAbs = 0;
+@@ -820,13 +826,17 @@
+             FBLOG("kapi event type %d (display change)", (int)event->type);
+         if (event->type == NVKMS_EVENT_TYPE_FLIP_OCCURRED && event->u.flipOccurred.head < 8
+             && event->u.flipOccurred.layer == NVKMS_KAPI_LAYER_PRIMARY_IDX) {
+-            OSIncrementAtomic(&sFlipLatched[event->u.flipOccurred.head]);
++            const unsigned head = event->u.flipOccurred.head;
++            const unsigned count = static_cast<unsigned>(OSIncrementAtomic(&sFlipLatched[head])) + 1u;
++            nmFlicker(NM_FLIP_EVENT, head, 0, 0, nullptr, nullptr, 0, 0, count);
+             flipWake(event->u.flipOccurred.head);
+         }
+         // A display connected (or a connector changed) after boot: look for it off this context, after a short
+         // settle (EDID reads follow the hot-plug interrupt).
+-        if (event->type == NVKMS_EVENT_TYPE_DPY_CHANGED || event->type == NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED)
++        if (event->type == NVKMS_EVENT_TYPE_DPY_CHANGED || event->type == NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED) {
++            nmFlicker(NM_TOPOLOGY, UINT32_MAX, 0, 0, nullptr, nullptr, 0, 0, event->type);
+             hotplugKick();
++        }
+     }
+     static void hotplugKick();
+     static void hotplugPollFire(thread_call_param_t, thread_call_param_t);
+@@ -2261,7 +2271,13 @@
+     for (;;) {
+         NvBool pending = NV_TRUE;
+         if (!fKms->getFlipPendingStatus(fDev, fHead, NVKMS_KAPI_LAYER_PRIMARY_IDX, &pending)) return false;
+-        if (!pending) return true;
++        if (!pending) {
++            if (fTracePending) {
++                nmFlicker(NM_LATCH, fHead, fTracePending, 0, nullptr, fTracePendingSurface);
++                fTracePending = 0;
++            }
++            return true;
++        }
+         uint64_t now = mach_absolute_time();
+         if (now >= end) return false;
+         uint64_t next = 0; clock_interval_to_deadline(250, kMicrosecondScale, &next);
+@@ -2432,7 +2448,14 @@
+     const bool tracked = cfg->headRequestedConfig[fHead].modeSetConfig.bActive &&
+         cfg->headRequestedConfig[fHead].layerRequestedConfig[NVKMS_KAPI_LAYER_PRIMARY_IDX].config.surface;
+     const uint64_t submit0 = mach_absolute_time();
++    const bool collect = tracked && nmFlickerEnabled();
++    const uint64_t sequence = collect ? ++fTraceFlip : 0;
++    const auto *selected = cfg->headRequestedConfig[fHead].layerRequestedConfig[NVKMS_KAPI_LAYER_PRIMARY_IDX].config.surface;
++    if (collect) nmFlicker(NM_COMMIT, fHead, sequence, fTraceLink.sid, selected == fSurf ? fMem : nullptr, selected,
++                         selected == fSurf ? fPhys : fTraceLink.address, fTraceCookie, cfg->headsMask);
+     const NvBool accepted = fKms->applyModeSetConfig(fDev, cfg, rep, NV_TRUE);
++    if (collect) nmFlicker(NM_ACCEPT, fHead, sequence, fTraceLink.sid, nullptr, selected,
++                         getRegistryEntryID(), fTraceLink.sequence, (uint32_t)rep->flipResult | (accepted ? 0x80000000u : 0));
+     if (!accepted || rep->flipResult != NV_KMS_FLIP_RESULT_SUCCESS) {
+         // A rejected request queued nothing (INVALID_PARAMS fails validation, IN_PROGRESS refuses before queuing), so
+         // no surface is in flight and this call alone fails. Latching here turned one refused 8x8 cursor image at
+@@ -2470,7 +2493,7 @@
+         return NV_FALSE;
+     }
+     if (cursorOnly) return NV_TRUE;
+-    if (!tracked) { fSubmissionSeen = false; return NV_TRUE; }
++    if (!tracked) { fSubmissionSeen = false; fTracePending = 0; return NV_TRUE; }
+     if (!fFirstPrimaryLogged) {
+         fFirstPrimaryLogged = true;
+         uint64_t ns = 0;
+@@ -2480,6 +2503,8 @@
+         setProperty("NVRMFirstPrimaryFlipMs", (unsigned long long)(ns / 1000000), 64);
+     }
+     fSubmissionSeen = true;
++    fTracePending = sequence;
++    fTracePendingSurface = sequence ? selected : nullptr;
+     fFlipSubmitAbs = submit0;
+     // Initial acceptance permits console handoff, never surface retirement. The owned boot surface remains pinned.
+     if (bootstrap || !gFlipLatch) return NV_TRUE;
+@@ -4836,9 +4861,14 @@
+ SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_format, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gColorFormat, 1, nvrmfbColorSysctl, "I", "output colour format: 0 RGB, 1 YCbCr 4:2:2, 2 YCbCr 4:4:4, 3 automatic");
+ SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_range, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gColorRange, 2, nvrmfbColorSysctl, "I", "output range: 0 automatic, 1 full, 2 limited");
+ SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_color_vibrance, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &gVibrance, 3, nvrmfbColorSysctl, "I", "saturation gain in percent, -100 (grey) to 100 (double); 0 off");
++SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only scanout trace");
++SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_flicker_trace, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nmFlickerRead, "S,NMFlickerRecord", "Root-only scanout trace snapshot");
+ static void nvrmfbInstallSysctl(void)
+ {
+     if (gFbSysctl) return; gFbSysctl = true;
++    nmFlickerInit();
++    sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_enable);
++    sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_trace);
+     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grants);   sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grant_bytes);
+     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_releases); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_release_bytes);
+     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_budget); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_frag);
+@@ -5019,12 +5049,13 @@
+         return false;
+     }
+ 
+-    const UInt64 allocationCookie = gAllocations.insert(mem, want);
++    const UInt64 allocationCookie = gAllocations.insert(mem, want, phys);
+     if (!allocationCookie) {
+         fKms->unmapMemory(fDev, mem, NVKMS_KAPI_MAPPING_TYPE_KERNEL, kva);
+         fKms->freeMemory(fDev, mem); OSAddAtomic64(-(SInt64)want, &gVramMappedBytes); return false;
+     }
+     r->allocationCookie = allocationCookie;
++    nmFlicker(NM_GRANT, fHead, 0, 0, mem, kva, phys, allocationCookie);
+     advanceFlipEpoch();   // before the caller can see this memory, so it can never match an entry made for a freed one
+     r->handle = mem; r->kva = kva; r->phys = (unsigned long long)phys;
+     r->actualSize = (unsigned long long)want;
+@@ -5043,7 +5074,10 @@
+     NVRMDisplayGate gate; if (!gate.valid()) return false;
+     struct NvKmsKapiMemory *mem = (struct NvKmsKapiMemory *)r->handle;
+     if (!mem || !fKms || !fDev) return false;
++    unsigned long long bar1 = 0;
++    if (nmFlickerEnabled()) gAllocations.size(mem, r->allocationCookie, &bar1);
+     if (!gAllocations.remove(mem, r->allocationCookie)) return false;
++    nmFlicker(NM_RELEASE, fHead, 0, 0, mem, r->kva, bar1, r->allocationCookie);
+     advanceFlipEpoch();   // every cached surface made before this free stops matching (see gFlipEpoch)
+     if (r->kva) fKms->unmapMemory(fDev, mem, NVKMS_KAPI_MAPPING_TYPE_KERNEL, r->kva);
+     fKms->freeMemory(fDev, mem);
+@@ -5116,7 +5150,8 @@
+         const bool pureHome = home && fModeSet;
+         if (pureHome) { fHomePure++; if (fHomePure <= 4) FBLOG("home flip #%u: pure (head %u already lit, no modeset)", fHomePure, fHead); }
+         bool ok = flipToMemory(home ? nullptr : (struct NvKmsKapiMemory *)f->kapiMemory,
+-                               f->width, f->height, f->pitch, &rc, !home || pureHome, f->allocationCookie);
++                               f->width, f->height, f->pitch, &rc, !home || pureHome, f->allocationCookie,
++                               static_cast<const NMFlickerLink *>(param2), home ? static_cast<const NVRMVramRequest *>(param3) : nullptr);
+         f->flipResult = rc;
+         // Busy: the previous flip is still on its way to the panel; the caller keeps its frame and presents the next.
+         return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
+@@ -5146,12 +5181,19 @@
+ }
+ 
+ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, unsigned h,
+-                                   unsigned pitch, int *rcOut, bool pure, UInt64 cookie)
++                                   unsigned pitch, int *rcOut, bool pure, UInt64 cookie, const NMFlickerLink *link,
++                                   const NVRMVramRequest *copied)
+ {
+     NVRMDisplayGate gate; if (!gate.valid() || fSubmissionFaulted) return false;
++    if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
++                   copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
++    unsigned long long bar1 = 0;
+     if (mem) {
+-        const UInt64 bytes = gAllocations.size(mem, cookie);
++        const UInt64 bytes = gAllocations.size(mem, cookie, link ? &bar1 : nullptr);
++        if (link) nmFlicker(NM_REQUEST, fHead, link->sequence, link->sid, mem, nullptr, bar1, cookie, link->pipe);
+         if (!bytes || !w || !h || w > 65535 || h > 65535 || (UInt64)w * 4 > pitch || (UInt64)pitch * h > bytes) return false;
++    } else if (link) {
++        nmFlicker(NM_REQUEST, fHead, link->sequence, link->sid, fMem, fSurf, fPhys, 0, link->pipe);
+     }
+     if (rcOut) *rcOut = -1;
+     if (!fKms || !fDev || (!mem && !fSurf)) return false;
+@@ -5178,6 +5220,7 @@
+                 fFlipCache[i].pitch == pitch && fFlipCache[i].w == w && fFlipCache[i].h == h) { surf = fFlipCache[i].surf; break; }
+         IOSimpleLockUnlockEnableInterrupt(fFlipCacheLock, state);
+     }
++    if (surf && link && mem) nmFlicker(NM_CACHE_HIT, fHead, link->sequence, link->sid, mem, surf, bar1, cookie);
+     if (!surf) {
+         // Prior accepted submissions complete before returning; no non-front cache entry is in flight.
+         unsigned slot = 16;
+@@ -5199,6 +5242,7 @@
+                 if (rcOut) *rcOut = prior == kPriorLate ? (int)NV_KMS_FLIP_RESULT_IN_PROGRESS : -1;
+                 return false;
+             }
++            nmFlicker(NM_CACHE_EVICT, fHead, fTraceFlip, 0, entry.mem, entry.surf, 0, entry.cookie);
+             fKms->destroySurface(fDev, entry.surf);
+             if (entry.pin) fKms->freeMemory(fDev, entry.pin);
+             entry = {};
+@@ -5212,6 +5256,7 @@
+         if (!surf) { fKms->freeMemory(fDev, pin); return false; }
+         entry.mem = mem; entry.surf = surf; entry.pin = pin; entry.cookie = cookie; entry.epoch = epoch;
+         entry.w = w; entry.h = h; entry.pitch = pitch;
++        if (link) nmFlicker(NM_CACHE_NEW, fHead, link->sequence, link->sid, mem, surf, bar1, cookie);
+         if (slot >= fFlipCacheN) fFlipCacheN = slot + 1;
+     }
+     struct NvKmsKapiRequestedModeSetConfig *cfg =
+@@ -5244,7 +5289,12 @@
+     if (!lean)
+         lr->flags.srcXYChanged = lr->flags.srcWHChanged = lr->flags.dstXYChanged = lr->flags.dstWHChanged = NV_TRUE;
+     const uint64_t ft0 = mach_absolute_time();
++    fTraceLink = link ? *link : NMFlickerLink{};
++    fTraceLink.address = bar1;
++    fTraceCookie = cookie;
+     NvBool ok = submitConfig(cfg, rep, NV_TRUE, false, false, true);
++    fTraceLink = {};
++    fTraceCookie = 0;
+     if (pure) { const SInt64 us = (SInt64)((mach_absolute_time() - ft0) / 1000);
+         OSAddAtomic64(us, &gFlipUsSum); OSAddAtomic64(1, &gFlipN); if (us > gFlipUsMax) gFlipUsMax = us; }
+     // IN_PROGRESS on a refusal is the previous flip still on its way (submitConfig's late path, or NVKMS's own answer

@@ -1,0 +1,23 @@
+--- a/kexts/NVRMFB/fb/nvrm-fb.cpp
++++ b/kexts/NVRMFB/fb/nvrm-fb.cpp
+@@ -2556,6 +2556,20 @@
+     // Initial acceptance permits console handoff, never surface retirement. The owned boot surface remains pinned.
+     if (bootstrap || !gFlipLatch) return NV_TRUE;
+     if (nvrmFlipLatchMode(gFlipLatch, gFlipLatchAuto, flipWaitUs() * 800ull) == 2) { OSIncrementAtomic((volatile SInt32 *)&gFlipLatchDeferred); return NV_TRUE; }
++    const auto &headFlags = cfg->headRequestedConfig[fHead].flags;
++    if (gFlipLatch == 1 && gFlipLatchAuto && frame && selected != fSurf
++        && cfg->headsMask == (1u << fHead) && !fSurActive
++        && !headFlags.activeChanged && !headFlags.displaysChanged && !headFlags.modeChanged) {
++        unsigned active = 0;
++        for (const auto *fb : gFBs) {
++            if (!fb || fb->fDev != fDev || !fb->fModeSet || fb->fDpyLost || fb->fHeadSlept
++                || fb->fProxy || fb->fHidden || fb->fSurActive) continue;
++            if (++active == 3) {
++                OSIncrementAtomic((volatile SInt32 *)&gFlipLatchDeferred);
++                return NV_TRUE;
++            }
++        }
++    }
+     OSIncrementAtomic((volatile SInt32 *)&gFlipLatchWaits);
+     const uint64_t latch0 = mach_absolute_time();
+     if (waitFlipDone(flipWaitUs())) {

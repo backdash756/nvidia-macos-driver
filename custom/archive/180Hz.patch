@@ -1,0 +1,18 @@
+diff --git a/kexts/NVRM/os-nvkms-xnu.cpp b/kexts/NVRM/os-nvkms-xnu.cpp
+index 1e33eb6..8f48214 100644
+--- a/kexts/NVRM/os-nvkms-xnu.cpp
++++ b/kexts/NVRM/os-nvkms-xnu.cpp
+@@ -263,7 +263,12 @@ void nvkms_extcon_report_hdmi(NvBool)            { }
+ void nvkms_extcon_report_hdmi_audio(NvBool)      { }
+ NvBool nvkms_opportunistic_display_sync(void)   { return NV_TRUE; }
+ enum NvKmsDebugForceColorSpace nvkms_debug_force_color_space(void) { return NVKMS_DEBUG_FORCE_COLOR_SPACE_NONE; }
+-NvBool nvkms_enable_overlay_layers(void)        { return NV_TRUE; }
++NvBool nvkms_enable_overlay_layers(void)
++{
++    const nv_state_t *nv = nv_xnu_gpu_state();
++    return !(nv && nv->pci_info.vendor_id == 0x10de &&
++             nv->pci_info.device_id == 0x2c02);
++}
+ NvBool nvkms_debug_logging(void)                { return NV_FALSE; }
+ 
+ static bool gKmsTraceRm = true;

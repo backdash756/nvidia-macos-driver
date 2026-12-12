@@ -1,0 +1,112 @@
+--- a/kexts/NVRM/accel/nvrm-accel.cpp
++++ b/kexts/NVRM/accel/nvrm-accel.cpp
+@@ -1495,7 +1495,10 @@
+ static bool nvAccelSurfCopyReady(IOSurface *s, unsigned head, uint64_t sequence = 0, bool allowUnready = true);
+ static bool nvAccelIopIsAway(unsigned head);
+ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pipe, NMFlickerLink trace);
+-static bool nvSurfWaitReady(unsigned int id, bool discardOnTimeout = true);
++enum NVSurfWaitPath : uint32_t { kSurfWaitCopy, kSurfWaitDirect, kSurfWaitPageoffLocked, kSurfWaitPageoffUnlocked,
++                                    kSurfWaitHybridDma, kSurfWaitHybridImport };
++static bool nvSurfWaitReady(unsigned int id, NVSurfWaitPath path, bool discardOnTimeout = true,
++                            uint64_t present = 0, unsigned head = UINT32_MAX);
+ static bool nvAccelHybridImport(IOService *fb, unsigned head, IOSurface *s, NVVidMemory *vram);
+ static bool nvAccelHybridDma(NVDisplayPipe *pipe, IOService *fb, unsigned head, IOSurface *s);
+ static bool nvAccelHybridOwned(IOService *fb, unsigned head, const volatile unsigned int *src, unsigned w, unsigned h, unsigned pitch, bool from10, unsigned dpitch);
+@@ -1569,7 +1572,7 @@
+         // Such a frame now keeps the previous picture on the panel instead.
+         const bool requireCurrent = copyFirst && __atomic_load_n(&gNMHomeSourceReady, __ATOMIC_RELAXED) &&
+                                     nvAccelIopIsAway(head);
+-        const bool rendered = nvSurfWaitReady(s->getSurfaceID(), !requireCurrent);
++        const bool rendered = nvSurfWaitReady(s->getSurfaceID(), kSurfWaitCopy, !requireCurrent, trace.sequence, head);
+         nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+         if ((requireCurrent && !rendered) || !nvAccelSurfCopyReady(s, head, trace.sequence, !requireCurrent)) {
+             nmFlicker(NM_COPY_HELD, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0,
+@@ -1832,18 +1835,21 @@
+     IOLockUnlock(l);
+     OSAddAtomic64(1, &gCntSurfMarks);
+ }
+-static bool nvSurfWaitReady(unsigned int id, bool discardOnTimeout)
++static bool nvSurfWaitReady(unsigned int id, NVSurfWaitPath path, bool discardOnTimeout,
++                            uint64_t present, unsigned head)
+ {
+     IOLock *l = gSurfPendLock;
+     if (!l || !id || !gSurfGpuOn) return true;   // switched off: marks left from before never hold a swap
+     uint64_t start = mach_absolute_time(), deadline = 0;
+     clock_interval_to_deadline(kSurfGpuWaitMs, kMillisecondScale, &deadline);
+     bool waited = false, ready = true;
++    unsigned pendingSequence = 0;
+     IOLockLock(l);
+     for (;;) {
+         unsigned i = 0;
+         while (i < 32 && gSurfPend[i].id != id) i++;
+         if (i == 32) break;
++        pendingSequence = gSurfPend[i].seq;
+         if (mach_absolute_time() >= deadline) {
+             if (discardOnTimeout) gSurfPend[i].id = 0;
+             ready = false;
+@@ -1857,6 +1863,9 @@
+         uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
+         if ((int)(ns / 1000) > gSurfWaitMaxUs) gSurfWaitMaxUs = (int)(ns / 1000);
+         OSAddAtomic64(1, ready ? &gCntSurfWaits : &gCntSurfTimeouts);
++        if (!ready || ns >= 5000000)
++            nmFlicker(NM_GPU_WAIT, head, present, id, nullptr, nullptr, start, pendingSequence,
++                      static_cast<uint32_t>(path) | (ready ? 0x100u : 0u) | (discardOnTimeout ? 0x200u : 0u));
+     }
+     return ready;
+ }
+@@ -2340,7 +2349,7 @@
+             retain(); holdRes.o = this;
+             a->retain(); holdAccel.o = a;
+             nvFamUnlock(a);
+-            nvSurfWaitReady(sid);
++            nvSurfWaitReady(sid, kSurfWaitPageoffUnlocked);
+             nvFamLock(a, false);
+             uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+             if ((int)(ns / 1000) > gPoUnlockedMaxUs) gPoUnlockedMaxUs = (int)(ns / 1000);
+@@ -2352,7 +2361,7 @@
+             if (!surf || !vm || !vm->fRmHandle || vm->fScanout || !vm->fBytes || !nvAccelRmHandles(fAccel, &h)) { NV_FAM_PAGEOFF(ev, a1, out, a3); return; }
+         } else {
+             if (gPoUnlocked && a && nvSurfIsPending(sid)) OSAddAtomic64(1, &gCntPoNotOwner);
+-            nvSurfWaitReady(sid);
++            nvSurfWaitReady(sid, kSurfWaitPageoffLocked);
+         }
+     }
+     IOMemoryDescriptor *md = (IOMemoryDescriptor *)_ZNK9IOSurface19getMemoryDescriptorEv(surf);
+@@ -2536,7 +2545,7 @@
+ static bool nvAccelIopWaitRender(IOSurface *s, unsigned head, const NMFlickerLink &trace)
+ {
+     const bool requireFence = __atomic_load_n(&gNMRequireDirectFence, __ATOMIC_RELAXED) != 0;
+-    const bool rendered = nvSurfWaitReady(s->getSurfaceID(), !requireFence);
++    const bool rendered = nvSurfWaitReady(s->getSurfaceID(), kSurfWaitDirect, !requireFence, trace.sequence, head);
+     nmFlicker(NM_RENDER_READY, head, trace.sequence, trace.sid, nullptr, nullptr, 0, 0, rendered);
+     return rendered || !requireFence;
+ }
+@@ -2906,7 +2915,7 @@
+     NVDisplayPipe *pipe; IOService *fb; IOSurface *s; const OSSymbol *sym; NVResource *res; NVVidMemory *vm; NVRMRmHandles h;
+     NMHybridReq q; unsigned long long len; unsigned id; void *cache; NVAccel *accel;
+ };
+-static int hyDmaRender(void *c) { NVHyDmaCtx *x = (NVHyDmaCtx *)c; nvSurfWaitReady(x->id); return 0; }
++static int hyDmaRender(void *c) { NVHyDmaCtx *x = (NVHyDmaCtx *)c; nvSurfWaitReady(x->id, kSurfWaitHybridDma); return 0; }
+ static int hyDmaLockLookup(void *c)
+ {
+     NVHyDmaCtx *x = (NVHyDmaCtx *)c;
+@@ -3085,7 +3094,7 @@
+     if (slot < 0 || slot >= NMH_SLOTS) HYFAIL(NMH_E_BUSY);
+     if (q.evictedId) for (int i = 0; i < NMH_SLOTS; i++) if (gHyMd[head][i] && gHyMdId[head][i] == q.evictedId) nvAccelHybridRelease(head, i);
+     // the surface's pixels must be final: the GPU done with them, and in system memory where the other GPU reads them
+-    nvSurfWaitReady(id);
++    nvSurfWaitReady(id, kSurfWaitHybridImport, true, 0, head);
+     const unsigned long long len = (unsigned long long)q.pitch * q.height;
+     // zero copy: the frame stays in the NVIDIA GPU's memory and the table entries point at its BAR1 window. The GPU's memory is the newest
+     // copy, so there is nothing to page out or flush; a frame that does not fit the window or sits off a page boundary takes the paths below.
+--- a/kexts/NVRM/nvrm-flicker-trace.h
++++ b/kexts/NVRM/nvrm-flicker-trace.h
+@@ -6,7 +6,7 @@
+     NM_TRANSACTION_DONE, NM_COPY_READY, NM_COPY_START, NM_COPY_DONE, NM_HOME_RETURN,
+     NM_ACCEL_RETIRE, NM_RELEASE, NM_CACHE_HIT, NM_CACHE_NEW, NM_CACHE_EVICT,
+     NM_COMMIT, NM_ACCEPT, NM_LATCH, NM_FLIP_EVENT, NM_REQUEST, NM_COPY_HELD, NM_GRANT, NM_GPU_MARK, NM_FLIP_FALLBACK, NM_TOPOLOGY,
+-    NM_HW_VBLANK, NM_DELIVER_VBLANK, NM_TIMER_VBLANK, NM_CURSOR_COMMIT, NM_HEAD_CONTROL, NM_DIRECT_HELD
++    NM_HW_VBLANK, NM_DELIVER_VBLANK, NM_TIMER_VBLANK, NM_CURSOR_COMMIT, NM_HEAD_CONTROL, NM_DIRECT_HELD, NM_GPU_WAIT
+ };
+ struct NMFlickerRecord {
+     uint64_t serial, ticks, sequence, memory, surface, address, cookie;
