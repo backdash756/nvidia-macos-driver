@@ -1,0 +1,101 @@
+--- a/kexts/NVRMFB/fb/nvrm-fb.cpp
++++ b/kexts/NVRMFB/fb/nvrm-fb.cpp
+@@ -64,11 +64,38 @@
+     explicit NVRMCallReference(OSObject *object) : owner(object) {}
+     ~NVRMCallReference() { owner->release(); }
+ };
++enum NVRMDisplayGatePath : uint32_t {
++    kDisplayGateOther, kDisplayGateFlip, kDisplayGateCursor,
++    kDisplayGateCursorImage, kDisplayGateVramGrant, kDisplayGateVramRelease,
++};
+ class NVRMDisplayGate {
+     IORecursiveLock *lock;
++    NVRMDisplayGatePath path;
++    uint32_t head;
++    uint64_t present, entered = 0, acquired = 0;
+ public:
+-    NVRMDisplayGate() : lock(startLock()) { if (lock) IORecursiveLockLock(lock); }
+-    ~NVRMDisplayGate() { if (lock) IORecursiveLockUnlock(lock); }
++    explicit NVRMDisplayGate(NVRMDisplayGatePath operation = kDisplayGateOther, uint32_t displayHead = UINT32_MAX,
++                             uint64_t presentSequence = 0)
++        : lock(startLock()), path(operation), head(displayHead), present(presentSequence)
++    {
++        if (!lock) return;
++        if (nmFlickerEnabled()) entered = mach_absolute_time();
++        IORecursiveLockLock(lock);
++        if (entered) acquired = mach_absolute_time();
++    }
++    ~NVRMDisplayGate()
++    {
++        if (!lock) return;
++        const uint64_t leaving = acquired ? mach_absolute_time() : 0;
++        IORecursiveLockUnlock(lock);
++        if (leaving) {
++            uint64_t waitNs = 0, heldNs = 0;
++            absolutetime_to_nanoseconds(acquired - entered, &waitNs);
++            absolutetime_to_nanoseconds(leaving - acquired, &heldNs);
++            if (waitNs >= 1000000 || heldNs >= 1000000)
++                nmFlicker(NM_DISPLAY_GATE, head, present, 0, nullptr, nullptr, waitNs, heldNs, path);
++        }
++    }
+     bool valid() const { return lock != nullptr; }
+ };
+ // The display gate with a deadline, for entry points a WindowServer thread sits in (mode changes). The recursive lock is shared by
+@@ -2855,7 +2882,7 @@
+ }
+ bool NVRMNVDAFramebuffer::cursorApply(bool imageChanged)
+ {
+-    NVRMDisplayGate gate; if (!gate.valid()) return false;
++    NVRMDisplayGate gate(kDisplayGateCursor, fHead); if (!gate.valid()) return false;
+     if (!fKms || !fDev || !fCurSurf || !fModeSet) return false;
+     struct NvKmsKapiRequestedModeSetConfig *cfg =
+         (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
+@@ -2926,7 +2953,7 @@
+ IOReturn NVRMNVDAFramebuffer::setCursorImage(void *cursorImage)
+ {
+     if (!fCurKva || !fCurSurf) return kIOReturnUnsupported;
+-    NVRMDisplayGate gate; if (!gate.valid()) return kIOReturnUnsupported;
++    NVRMDisplayGate gate(kDisplayGateCursorImage, fHead); if (!gate.valid()) return kIOReturnUnsupported;
+     return setCursorImageLocked(cursorImage);
+ }
+ IOReturn NVRMNVDAFramebuffer::setCursorImageLocked(void *cursorImage)
+@@ -4917,7 +4944,7 @@
+ 
+ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
+ {
+-    NVRMDisplayGate gate; if (!gate.valid()) return false;
++    NVRMDisplayGate gate(kDisplayGateVramGrant, fHead); if (!gate.valid()) return false;
+     nvrmfbInstallSysctl();
+     r->phys = 0; r->kva = nullptr; r->handle = nullptr; r->actualSize = 0; r->mappedTotal = 0;
+     if (!fKms || !fDev) { FBLOG("nvAllocVram: no NVKMS device yet"); return false; }
+@@ -5100,7 +5127,7 @@
+ 
+ bool NVRMNVDAFramebuffer::vramRelease(struct NVRMVramRequest *r)
+ {
+-    NVRMDisplayGate gate; if (!gate.valid()) return false;
++    NVRMDisplayGate gate(kDisplayGateVramRelease, fHead); if (!gate.valid()) return false;
+     struct NvKmsKapiMemory *mem = (struct NvKmsKapiMemory *)r->handle;
+     if (!mem || !fKms || !fDev) return false;
+     unsigned long long bar1 = 0;
+@@ -5213,7 +5240,8 @@
+                                    unsigned pitch, int *rcOut, bool pure, UInt64 cookie, const NMFlickerLink *link,
+                                    const NVRMVramRequest *copied)
+ {
+-    NVRMDisplayGate gate; if (!gate.valid() || fSubmissionFaulted) return false;
++    NVRMDisplayGate gate(kDisplayGateFlip, fHead, link ? link->sequence : 0);
++    if (!gate.valid() || fSubmissionFaulted) return false;
+     if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
+                    copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
+     unsigned long long bar1 = 0;
+--- a/kexts/NVRM/nvrm-flicker-trace.h
++++ b/kexts/NVRM/nvrm-flicker-trace.h
+@@ -6,7 +6,8 @@
+     NM_TRANSACTION_DONE, NM_COPY_READY, NM_COPY_START, NM_COPY_DONE, NM_HOME_RETURN,
+     NM_ACCEL_RETIRE, NM_RELEASE, NM_CACHE_HIT, NM_CACHE_NEW, NM_CACHE_EVICT,
+     NM_COMMIT, NM_ACCEPT, NM_LATCH, NM_FLIP_EVENT, NM_REQUEST, NM_COPY_HELD, NM_GRANT, NM_GPU_MARK, NM_FLIP_FALLBACK, NM_TOPOLOGY,
+-    NM_HW_VBLANK, NM_DELIVER_VBLANK, NM_TIMER_VBLANK, NM_CURSOR_COMMIT, NM_HEAD_CONTROL
++    NM_HW_VBLANK, NM_DELIVER_VBLANK, NM_TIMER_VBLANK, NM_CURSOR_COMMIT, NM_HEAD_CONTROL,
++    NM_DISPLAY_GATE = 34
+ };
+ struct NMFlickerRecord {
+     uint64_t serial, ticks, sequence, memory, surface, address, cookie;

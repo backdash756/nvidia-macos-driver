@@ -1,0 +1,511 @@
+{
+  "reference_version": "3.3",
+  "patches": [
+    {
+      "id": "NM-180",
+      "component": "NVRM",
+      "description": "RTX 5080 overlay-layer policy for 4K180",
+      "depends_on": [],
+      "reference_commit": "a79207afcb2fdf738e3bee01fb7a2595dfb04062",
+      "patch_id": "bc151df4992ed220e88e7b651fcac77ff9673531",
+      "files": [
+        "kexts/NVRM/os-nvkms-xnu.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_fb_highrefresh.py"
+      ],
+      "reference_builds": [
+        "2B3A98BB"
+      ]
+    },
+    {
+      "id": "NM-ELD",
+      "component": "NVRMFB",
+      "description": "HDMI EDID/ELD and connector fallback",
+      "depends_on": [],
+      "reference_commit": "c06cefa08f42c8e58edcce00b5c0d03290073bd8",
+      "patch_id": "1eead7ec81ef474d7e9431dd621fcc86faf3d612",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-audio-auto.inc",
+        "kexts/NVRMFB/fb/nvrm-fb.cpp",
+        "kexts/NVRMFB/nvrm_eld.h"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_eld.py",
+        "tools/test_nvrmfb_audio_config.py"
+      ],
+      "reference_builds": [
+        "47734C88",
+        "AC4E2192"
+      ]
+    },
+    {
+      "id": "NM-HOME",
+      "component": "NVAccel/NVRMFB",
+      "description": "Copy before HOME with SFENCE, validate copied backing, retain trace",
+      "depends_on": [
+        "NM-ELD"
+      ],
+      "reference_commit": "d8d1d6f3eef992a35bc08418eebf3e8720008823",
+      "patch_id": "cf9b3c744617a5a4cf5ec198b7d1c9cc904385a5",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp",
+        "kexts/NVRM/nvrm-flicker-trace.h",
+        "kexts/NVRMFB/fb/nvrm-allocation-table.h",
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_surface_pending_lifetime.py"
+      ],
+      "reference_builds": [
+        "C80AA863",
+        "BFF68F73",
+        "E23AFCBC",
+        "AC4E2192"
+      ]
+    },
+    {
+      "id": "NM-VBLANK-TRACE",
+      "component": "NVRMFB",
+      "description": "Hardware/timer VBlank, cursor and head trace",
+      "depends_on": [
+        "NM-HOME"
+      ],
+      "reference_commit": "cd339b9750123d2430600b74e2a2942b12bb2825",
+      "patch_id": "2efcb6b0f021a1b99b8d6d916adeb81cc5f59d25",
+      "files": [
+        "kexts/NVRM/nvrm-flicker-trace.h",
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py"
+      ],
+      "reference_builds": [
+        "74D3FE72",
+        "AC4E2192"
+      ]
+    },
+    {
+      "id": "NM-READY",
+      "component": "NVAccel",
+      "description": "Require source readiness and retain pending state",
+      "depends_on": [
+        "NM-HOME"
+      ],
+      "reference_commit": "ff83834c27222e463dc1630923d603a641cb8256",
+      "patch_id": "e5bfa9fa6bad7325e2217cba0356a3bf8b7b8d67",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_surface_pending_lifetime.py"
+      ],
+      "reference_builds": [
+        "F070CBA7",
+        "E23AFCBC"
+      ]
+    },
+    {
+      "id": "NM-CONTENDED",
+      "component": "NVAccel",
+      "description": "Keep current direct-scanout frame on trylock miss; experimental fence remains off",
+      "depends_on": [
+        "NM-READY",
+        "NM-VBLANK-TRACE"
+      ],
+      "reference_commit": "c0dd85c647b377f52bc11cf04c432cedd2bb6a02",
+      "patch_id": "e452b0465584a1a29e9e866bc3ea7268f3c12daf",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp",
+        "kexts/NVRM/nvrm-flicker-trace.h"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_surface_pending_lifetime.py"
+      ],
+      "reference_builds": [
+        "0D4FF542",
+        "E23AFCBC"
+      ]
+    },
+    {
+      "id": "NM-DEFAULTS",
+      "component": "NVAccel",
+      "description": "Enable the three tested policies on boot",
+      "depends_on": [
+        "NM-HOME",
+        "NM-READY",
+        "NM-CONTENDED"
+      ],
+      "reference_commit": "bc4d54b77eecd437e3519e2b6609835362978882",
+      "patch_id": "1efbf1865f093da8e8d05d8ea9d3d44cb80530b1",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py"
+      ],
+      "reference_builds": [
+        "804EB17F",
+        "E23AFCBC"
+      ]
+    },
+    {
+      "id": "NM-CACHE16",
+      "component": "NVAccel",
+      "description": "16-entry IOSurface-to-VRAM mapping cache",
+      "depends_on": [
+        "NM-DEFAULTS"
+      ],
+      "reference_commit": "4b5f2d5e5fabcfd3266bc13b5830d3d8eeeb9f60",
+      "patch_id": "de3d337b18355c107a1da5198b135f7ece8325c5",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_surface_alloc_bound.py"
+      ],
+      "reference_builds": [
+        "E23AFCBC"
+      ]
+    },
+    {
+      "id": "NM-GATE-TRACE",
+      "component": "NVRMFB",
+      "description": "Display-lock wait and hold timing",
+      "depends_on": [
+        "NM-VBLANK-TRACE"
+      ],
+      "reference_commit": "2aecd84e66f155a871c19d737b547314962ad28a",
+      "patch_id": "eb52d73137347401d6b53a69f93d8d56ed91467e",
+      "files": [
+        "kexts/NVRM/nvrm-flicker-trace.h",
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py"
+      ],
+      "reference_builds": [
+        "62BF30E9",
+        "AC4E2192"
+      ]
+    },
+    {
+      "id": "NM-MULTIHEAD",
+      "component": "NVRMFB",
+      "description": "Defer direct flip confirmation for three or more eligible heads",
+      "depends_on": [
+        "NM-HOME",
+        "NM-GATE-TRACE"
+      ],
+      "reference_commit": "e5982df4fb4877f98adaac0a35f17116a57cdbd5",
+      "patch_id": "e2baa48c07ecf6c54898e0711190f3fc0a52b0cf",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_flip_latch_counters.py",
+        "tools/test_surface_pending_lifetime.py"
+      ],
+      "reference_builds": [
+        "AC4E2192"
+      ]
+    },
+    {
+      "id": "NM-AUDIO-PLIST",
+      "component": "NMXAudio",
+      "description": "Restrict HDA to Creative and Intel and leave display audio to NVRMFB",
+      "depends_on": [
+        "NM-ELD"
+      ],
+      "reference_commit": "fb668a75cbfe163bf0deca9f7f9cc6c7f9643f6b",
+      "patch_id": "a5de58ce0d232e36620515ce0d8346d0fa992330",
+      "files": [
+        "custom/nmx_audio.py"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_nvrmfb_audio_config.py"
+      ],
+      "reference_builds": [
+        "1737D9F3"
+      ]
+    },
+    {
+      "id": "NM-NVKMS-BUILD",
+      "component": "NVKMS/RM",
+      "description": "Rebuild the Darwin NVKMS archive and reject partial RM archives",
+      "depends_on": [],
+      "reference_commit": "87bf74d0611f0fde7c2e3d7b5e1a75cd747b66a4",
+      "patch_id": "06ba797b050c526afcfe8161ae89111eb407b7c2",
+      "files": [
+        "build/build_kms620.sh",
+        "build/build_rm620.sh"
+      ],
+      "tests": [
+        "custom/test_reference_policy.py"
+      ],
+      "reference_builds": [
+        "2B3A98BB"
+      ]
+    },
+    {
+      "id": "UP-YUV420",
+      "component": "NVKMS",
+      "description": "Validated hardware YUV420 route for 4K60 HDMI",
+      "files": [
+        "kexts/NVRM/patches/620-yuv420-hw.patch"
+      ],
+      "depends_on": [],
+      "reference_commit": "cea33e1924d5464a6ff7d3ebb7ec5576e74962fd",
+      "tests": [
+        "custom/test_reference_policy.py"
+      ],
+      "reference_builds": [
+        "2B3A98BB"
+      ]
+    }
+  ],
+  "built_only": {
+    "NM-GPU-WAIT-TRACE": {
+      "archive": "archive/nvaccel-gpu-wait-trace.patch",
+      "build": "11ED5E95",
+      "installed": false
+    }
+  },
+  "releases": {
+    "3.3": {
+      "tag": "8e5351e1367fa00663312415f3a371cf7aebfa05",
+      "asset_sha256": "f974ad6260532405b7e941e1f291ff84fe2d55914edfddaf60c825b6a3221bca",
+      "nvidia_version": "620.70.06",
+      "nvidia_asset_sha256": "bc9fa156dcdc5e0ed19c3c9ea70cfe2b8c9a0fdc415426af1ba5c3a1f9a7238d",
+      "reference_archives": {
+        "RM": "f2af15ee156710a8e6685846e9ad26d67a1957954da62d41765457d5b53b940d",
+        "NVKMS": "b9475288e046f1f04bdf0ed2689c8ed632d7aaac2651c0e05f8dd59c8c3f768d"
+      },
+      "patches": {
+        "NM-180": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/os-nvkms-xnu.cpp": "4ec580a855c7f47e4327d6d756e619ab57e2a96e45e163fe4f9bb11da078bd60"
+          }
+        },
+        "NM-ELD": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "d10751227890ec922c8eb309cbbc992c39a5ea66034c4e28488c3e5e0acdab3e",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4",
+            "kexts/NVRMFB/nvrm_eld.h": "e4650a94dcce028cc63a959fae4cf78dd50288409aa208997e7957ab1c26aace"
+          }
+        },
+        "NM-HOME": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-VBLANK-TRACE": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-READY": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-CONTENDED": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
+          }
+        },
+        "NM-DEFAULTS": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-CACHE16": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-GATE-TRACE": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-MULTIHEAD": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-AUDIO-PLIST": {
+          "state": "applied",
+          "files": {
+            "custom/nmx_audio.py": "46684bd5ad2418e1c29d09d72497c0318cc929183033ce3781fc7ad250113eb0"
+          }
+        },
+        "NM-NVKMS-BUILD": {
+          "state": "applied",
+          "files": {
+            "build/build_kms620.sh": "9789bfc1ab758cc2d82833d62a9907c73fdbec0c0ad5a12b2a67b96f65051584",
+            "build/build_rm620.sh": "3f7f5e0c0e57b13b418110ecbd318624efe9f952ea60ba81fe22f0afcdef27d8"
+          }
+        },
+        "UP-YUV420": {
+          "state": "upstream",
+          "upstream_commit": "cea33e1924d5464a6ff7d3ebb7ec5576e74962fd",
+          "tests": [
+            "custom/test_reference_policy.py"
+          ],
+          "files": {
+            "kexts/NVRM/patches/620-yuv420-hw.patch": "05573b92f0ce17f57473e23d1d20d256e0f687cc0bf2541175df55813c1ba9d8"
+          },
+          "evidence": "The KAPI patch retries the same timing only for hardware YUV420. The source and patch chain agree across both official tags; tools/test_patch_chain.sh applies all seven patches to the pristine input."
+        }
+      },
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_fb_highrefresh.py",
+        "tools/test_eld.py",
+        "tools/test_nvrmfb_audio_config.py",
+        "tools/test_surface_pending_lifetime.py",
+        "tools/test_surface_alloc_bound.py",
+        "tools/test_flip_latch_counters.py"
+      ]
+    },
+    "3.4.1": {
+      "tag": "f2ca179bedcfb96eeff35aec2947648a434850c2",
+      "asset_sha256": "10919508bb2e3927e638f90b7b9e95af4aff96107fbd0821dea4c68866d55e2e",
+      "encoder_id": "@rpath/libnvencvt.dylib",
+      "nvidia_version": "620.70.06",
+      "nvidia_asset_sha256": "bc9fa156dcdc5e0ed19c3c9ea70cfe2b8c9a0fdc415426af1ba5c3a1f9a7238d",
+      "reference_archives": {
+        "RM": "f2af15ee156710a8e6685846e9ad26d67a1957954da62d41765457d5b53b940d",
+        "NVKMS": "b9475288e046f1f04bdf0ed2689c8ed632d7aaac2651c0e05f8dd59c8c3f768d"
+      },
+      "patches": {
+        "NM-180": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/os-nvkms-xnu.cpp": "4ec580a855c7f47e4327d6d756e619ab57e2a96e45e163fe4f9bb11da078bd60"
+          }
+        },
+        "NM-ELD": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "d10751227890ec922c8eb309cbbc992c39a5ea66034c4e28488c3e5e0acdab3e",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4",
+            "kexts/NVRMFB/nvrm_eld.h": "e4650a94dcce028cc63a959fae4cf78dd50288409aa208997e7957ab1c26aace"
+          }
+        },
+        "NM-HOME": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-VBLANK-TRACE": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-READY": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-CONTENDED": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
+          }
+        },
+        "NM-DEFAULTS": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-CACHE16": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+          }
+        },
+        "NM-GATE-TRACE": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-MULTIHEAD": {
+          "state": "applied",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+          }
+        },
+        "NM-AUDIO-PLIST": {
+          "state": "applied",
+          "files": {
+            "custom/nmx_audio.py": "46684bd5ad2418e1c29d09d72497c0318cc929183033ce3781fc7ad250113eb0"
+          }
+        },
+        "NM-NVKMS-BUILD": {
+          "state": "applied",
+          "files": {
+            "build/build_kms620.sh": "9789bfc1ab758cc2d82833d62a9907c73fdbec0c0ad5a12b2a67b96f65051584",
+            "build/build_rm620.sh": "3f7f5e0c0e57b13b418110ecbd318624efe9f952ea60ba81fe22f0afcdef27d8"
+          }
+        },
+        "UP-YUV420": {
+          "state": "upstream",
+          "upstream_commit": "cea33e1924d5464a6ff7d3ebb7ec5576e74962fd",
+          "tests": [
+            "custom/test_reference_policy.py"
+          ],
+          "files": {
+            "kexts/NVRM/patches/620-yuv420-hw.patch": "05573b92f0ce17f57473e23d1d20d256e0f687cc0bf2541175df55813c1ba9d8"
+          },
+          "evidence": "The KAPI patch retries the same timing only for hardware YUV420. The source and patch chain agree across both official tags; tools/test_patch_chain.sh applies all seven patches to the pristine input."
+        }
+      },
+      "tests": [
+        "custom/test_reference_policy.py",
+        "tools/test_fb_highrefresh.py",
+        "tools/test_eld.py",
+        "tools/test_nvrmfb_audio_config.py",
+        "tools/test_surface_pending_lifetime.py",
+        "tools/test_surface_alloc_bound.py",
+        "tools/test_flip_latch_counters.py"
+      ]
+    }
+  }
+}

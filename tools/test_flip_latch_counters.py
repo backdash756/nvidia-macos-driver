@@ -107,6 +107,8 @@ static int IOLockSleepDeadline(IOLock *l, event_t, uint64_t deadline, int) {
     gSleeps++; if ((int64_t)deadline > gClock) gClock = (int64_t)deadline; return 0; }
 STATICS
 
+enum { NM_LATCH = 1 };
+#define nmFlicker(...) ((void)0)
 static char gPresentMsg[8];
 #define PRESENT_STATS_LOG() ((void)0)
 static bool presentStatsNote(unsigned, uint64_t, bool, bool, bool, uint32_t) { return false; }   // exercised by test_present_stats.py
@@ -128,8 +130,17 @@ struct Kms {
 };
 struct NvKmsKapiDisplayModeTimings { uint32_t pixelClockHz=0,hTotal=0,vTotal=0; };
 struct Rep { NvKmsFlipResult flipResult = NV_KMS_FLIP_RESULT_SUCCESS; };
+struct FB;
+static FB *gFBs[4] = {};
+struct Config {
+    unsigned headsMask = 1;
+    struct { struct { bool activeChanged = false, displaysChanged = false, modeChanged = false; } flags; } headRequestedConfig[4];
+};
 struct FB {
     Kms *fKms=nullptr; void *fDev=this; unsigned fHead=0; bool fSubmissionFaulted=false, fSubmissionSeen=false;
+    bool fModeSet = true, fDpyLost = false, fHeadSlept = false, fProxy = false, fHidden = false, fSurActive = false;
+    void *fSurf = this, *fTracePendingSurface = nullptr;
+    uint64_t fTracePending = 0;
     uint64_t fFlipSubmitAbs = 0; unsigned fLatchLateLogs = 0;
     int faultLogs = 0; const char *faultWhy = "";
     void flipFaultLog(const char *why) { faultLogs++; faultWhy = why; }
@@ -153,7 +164,9 @@ PRIOR_REGION
         return NV_TRUE;
     }
     // the latch wait after an accepted submit
-    NvBool waitComplete(bool bootstrap, bool frame) {
+    NvBool waitComplete(bool bootstrap, bool frame, void *selected = nullptr, Config *cfg = nullptr) {
+        Config ordinary;
+        if (!cfg) cfg = &ordinary;
         const uint64_t submit0 = mach_absolute_time();
 WAIT_REGION
         return NV_TRUE; // control's path when it falls through (never reached in fixed region)
@@ -185,6 +198,22 @@ int main() {
     { Kms k; k.mode=COMPLETE; FB f; f.fKms=&k; f.mode(148500000, 2200, 1125); reset();
       assert(f.waitComplete(false, true) == NV_TRUE);
       assert(gFlipLatchWaits == 1 && gFlipLatchDeferred == 0 && "60 Hz still waits for every flip"); }
+    // 60 Hz direct flips defer only with at least three eligible heads on the same display device.
+    { Kms k; FB a, b, c, d; a.fKms = &k; a.mode(148500000, 2200, 1125);
+      b.fDev = c.fDev = a.fDev; gFBs[0] = &a; gFBs[1] = &b;
+      reset(); assert(a.waitComplete(false, true) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      gFBs[2] = &c; gFBs[3] = &d;
+      reset(); assert(a.waitComplete(false, true) && gFlipLatchDeferred == 1 && gFlipLatchWaits == 0);
+      reset(); assert(a.waitComplete(false, true, a.fSurf) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      reset(); assert(a.waitComplete(false, false) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      Config cfg; cfg.headRequestedConfig[0].flags.modeChanged = true;
+      reset(); assert(a.waitComplete(false, true, nullptr, &cfg) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      reset(); c.fSurActive = true;
+      assert(a.waitComplete(false, true) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      c.fSurActive = false; c.fDev = &c;
+      reset(); assert(a.waitComplete(false, true) && gFlipLatchDeferred == 0 && gFlipLatchWaits == 1);
+      for (auto &fb : gFBs) fb = nullptr;
+      puts("multihead: two, three, HOME, modeset, Surround and separate devices passed"); }
     // A completed flip: one wait recorded, no timeout, a duration captured.
     { Kms k; k.mode=COMPLETE; FB f; f.fKms=&k; f.mode(148500000, 2200, 1125); reset();
       assert(f.waitComplete(false, true) == NV_TRUE);
