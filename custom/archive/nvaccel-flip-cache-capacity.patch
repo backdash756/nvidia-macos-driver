@@ -1,0 +1,29 @@
+--- a/kexts/NVRM/accel/nvrm-accel.cpp
++++ b/kexts/NVRM/accel/nvrm-accel.cpp
+@@ -2446,7 +2446,7 @@
+     return false;
+ }
+ struct NVIopFlipCache { IOSurface *s; NVResource *res; NVVidMemory *vm; void *kmem; unsigned long long bytes; unsigned long long use; };
+-static NVIopFlipCache gIopFlipCache[8];
++static NVIopFlipCache gIopFlipCache[16];
+ static IOSimpleLock *gIopFlipCacheLock;
+ static unsigned long long gIopFlipCacheTick;
+ static bool nvAccelIopCacheGet(IOSurface *s, NVResource **res, NVVidMemory **vm, void **kmem, unsigned long long *bytes)
+@@ -2454,7 +2454,7 @@
+     if (!gIopFlipCacheLock) return false;
+     bool hit = false;
+     IOSimpleLockLock(gIopFlipCacheLock);
+-    for (unsigned i = 0; i < 8; i++) if (gIopFlipCache[i].s == s) {
++    for (unsigned i = 0; i < sizeof(gIopFlipCache) / sizeof(gIopFlipCache[0]); i++) if (gIopFlipCache[i].s == s) {
+         NVVidMemory *v = gIopFlipCache[i].vm;
+         if (v && v->fRmHandle == gIopFlipCache[i].kmem && v->fBytes == gIopFlipCache[i].bytes) {
+             *res = gIopFlipCache[i].res; *vm = v; *kmem = gIopFlipCache[i].kmem; *bytes = gIopFlipCache[i].bytes;
+@@ -2473,7 +2473,7 @@
+     ((OSObject *)s)->retain();
+     IOSimpleLockLock(gIopFlipCacheLock);
+     unsigned k = 0;
+-    for (unsigned i = 0; i < 8; i++) {
++    for (unsigned i = 0; i < sizeof(gIopFlipCache) / sizeof(gIopFlipCache[0]); i++) {
+         if (gIopFlipCache[i].s == s) { k = i; break; }
+         if (!gIopFlipCache[i].s) { k = i; break; }
+         if (gIopFlipCache[i].use < gIopFlipCache[k].use) k = i;

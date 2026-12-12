@@ -192,3 +192,7 @@ Free of charge, source code included. Nobody may sell it or use it to make money
 - GSP firmware: NVIDIA's redistributable firmware licence.
 
 See `NOTICE` for third-party credits.
+
+## RTX 5080 four-display custom builds
+
+See [the custom build and update guide](custom/README.md) for the patch inventory, verified 3.3 reference and private release build procedure.

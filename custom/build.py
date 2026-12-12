@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Rebuild NullMoth kexts and assemble a private payload from an official release."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+
+from nmx_audio import adjust
+from port import ROOT, git, sha256, verify_version
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True, **kwargs)
+
+
+def output(*args):
+    return run(*args, capture_output=True, text=True).stdout.strip()
+
+
+def logged(log, *args, **kwargs):
+    try:
+        with log.open("wb") as stream:
+            run(*args, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"failed: {log}") from error
+
+
+def macho_payload(path):
+    """Fingerprint a thin x86_64 Mach-O without its code signature."""
+    data = path.read_bytes()
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        raise ValueError(f"expected a thin 64-bit Mach-O: {path}")
+    offset = 32
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        command, size = struct.unpack_from("<2I", data, offset)
+        if command == 0x1D:
+            start, length = struct.unpack_from("<2I", data, offset + 8)
+            if start + length != len(data):
+                raise ValueError(f"unexpected Mach-O signature extent: {path}")
+            return hashlib.sha256(data[:offset] + data[offset + size:start]).hexdigest()
+        offset += size
+    raise ValueError(f"missing Mach-O signature: {path}")
+
+
+def describe(bundle, executable):
+    binary = bundle / "Contents/MacOS" / executable
+    plist = bundle / "Contents/Info.plist"
+    value = plistlib.loads(plist.read_bytes())
+    match = re.search(r"UUID: ([0-9A-F-]+) \(x86_64\)", output("dwarfdump", "--uuid", binary))
+    if not match:
+        raise ValueError(f"missing x86_64 UUID: {binary}")
+    run("plutil", "-lint", plist)
+    run("codesign", "--verify", "--strict", bundle)
+    return {"uuid": match[1], "version": value["CFBundleVersion"], "id": value["CFBundleIdentifier"],
+            "sha256": sha256(binary), "payload_sha256": macho_payload(binary), "plist_sha256": sha256(plist)}
+
+
+def system_fingerprints():
+    extensions = Path("/Library/Extensions")
+    collection = Path("/Library/KernelCollections/AuxiliaryKernelExtensions.kc")
+    names = ("NVRM", "NVRMFB", "NVAccel", "NMXAudio", "NMHDA", "AppleALCU")
+    found = {}
+    for name in names:
+        bundle = extensions / f"{name}.kext"
+        found[name] = {str(p.relative_to(bundle)): sha256(p) for p in bundle.rglob("*") if p.is_file()}
+    if collection.is_file():
+        found["auxkc"] = sha256(collection)
+    args = subprocess.run(["/usr/sbin/nvram", "-x", "boot-args"], capture_output=True, check=False)
+    found["boot_args"] = {"status": args.returncode, "sha256": hashlib.sha256(args.stdout).hexdigest()}
+    return found
+
+
+def prepare(args):
+    _, plan, patches = verify_version(args.version)
+    build_path = args.out.resolve()
+    # An untracked, private path also prevents accidental git add of release binaries.
+    if not build_path.is_relative_to(Path(git("rev-parse", "--absolute-git-dir")) / "local"):
+        raise ValueError("build output must be under .git/local/")
+    if build_path.exists():
+        raise ValueError(f"output already exists: {build_path}")
+    if sha256(args.release) != plan["asset_sha256"]:
+        raise ValueError("the official release archive checksum does not match the reviewed plan")
+    baseline = system_fingerprints() if args.compare_installed else None
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"KMS_ARCHIVE", "NVRM_PRISTINE_OGKM", "RE", "MINVER", "FB_DEFS", "NM_TAHOE", "NV_VERSION"}}
+    env["NV_VERSION"] = plan["nvidia_version"]
+    build_path.mkdir(parents=True)
+    ogkm = args.ogkm
+    if args.nvidia_source:
+        if sha256(args.nvidia_source) != plan["nvidia_asset_sha256"]:
+            raise ValueError("the official NVIDIA source archive checksum does not match")
+        pristine = build_path / "pristine"
+        vendor = build_path / "vendor"
+        pristine.mkdir()
+        vendor.mkdir()
+        run("tar", "-xzf", args.nvidia_source, "-C", pristine, "--strip-components=1")
+        logged(build_path / "vendor-patches.log", "bash", "tools/test_patch_chain.sh", pristine)
+        logged(build_path / "rm.log", "bash", "build/build_rm620.sh", vendor, pristine, env=env)
+        logged(build_path / "kms.log", "bash", "build/build_kms620.sh", vendor, env=env)
+        ogkm = vendor / f'ogkm-{plan["nvidia_version"]}'
+    archives = {
+        "RM": sha256(ogkm / "src/nvidia/_out/Darwin_x86_64/libnvkernel.a"),
+        "NVKMS": sha256(ogkm / "src/nvidia-modeset/_out/Darwin_x86_64/libnvkms.a"),
+    }
+    if args.ogkm and archives != plan["reference_archives"]:
+        raise ValueError("prebuilt NVIDIA archives do not match the reviewed reference; use --nvidia-source")
+
+    tests = {}
+    all_tests = list(dict.fromkeys(plan["tests"] +
+                      [test for decision in plan["patches"].values() for test in decision.get("tests", [])]))
+    for test in all_tests:
+        logged(build_path / (Path(test).stem + ".log"), "python3", ROOT / test)
+        tests[test] = "passed"
+
+    env.update(OGKM=str(ogkm), NM_TAHOE="1")
+    src = ROOT / "kexts"
+    commands = {
+        "NVRM": ("build/build_nvrm.sh", src / "NVRM", ogkm),
+        "NVRMFB": ("build/fb_build.sh", src),
+        "NVAccel": ("build/accel_build.sh", src / "NVRM"),
+    }
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(logged, build_path / f"{name}.log", "bash", *cmd, build_path / name, env=env)
+                for name, cmd in commands.items()]
+        for job in jobs:
+            job.result()
+
+    run("tar", "-xzf", args.release, "-C", build_path)
+    pkgroot = build_path / "pkgroot"
+    libs = pkgroot / "Library"
+    binaries = {}
+    audio = libs / "Extensions/NMXAudio.kext"
+    upstream_audio = describe(audio, "NMXAudio")
+    audio_decision = patches["NM-AUDIO-PLIST"]["state"]
+    if audio_decision != "upstream":
+        adjust(audio / "Contents/Info.plist")
+        run("codesign", "--force", "--sign", "-", audio)
+    binaries["NMXAudio"] = describe(audio, "NMXAudio")
+    if binaries["NMXAudio"]["payload_sha256"] != upstream_audio["payload_sha256"]:
+        raise ValueError("NMXAudio changed outside its signature")
+    for name in commands:
+        built = build_path / name / f"{name}.kext"
+        target = libs / f"Extensions/{name}.kext"
+        original_plist = plistlib.loads((target / "Contents/Info.plist").read_bytes())
+        built_plist = plistlib.loads((built / "Contents/Info.plist").read_bytes())
+        for key in ("CFBundleIdentifier", "OSBundleLibraries", "IOKitPersonalities"):
+            if original_plist.get(key) != built_plist.get(key):
+                raise ValueError(f"{name}: release and built bundle disagree on {key}")
+        shutil.copy2(built / f"Contents/MacOS/{name}", target / f"Contents/MacOS/{name}")
+        run("codesign", "--force", "--sign", "-", target)
+        binaries[name] = describe(target, name)
+    metal = libs / "GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
+    encoder_id = output("otool", "-D", metal / "libnvencvt.dylib").splitlines()[-1]
+    if plan.get("encoder_id") and encoder_id != plan["encoder_id"]:
+        raise ValueError(f"unexpected released encoder install name: {encoder_id}")
+    comparison = {}
+    if baseline is not None:
+        for name, data in binaries.items():
+            reference = Path("/Library/Extensions") / f"{name}.kext"
+            installed_binary = reference / "Contents/MacOS" / name
+            same_payload = macho_payload(installed_binary) == data["payload_sha256"]
+            same_plist = (plistlib.loads((reference / "Contents/Info.plist").read_bytes()) ==
+                          plistlib.loads((libs / f"Extensions/{name}.kext/Contents/Info.plist").read_bytes()))
+            comparison[name] = {"same_code_as_installed": same_payload, "same_parsed_plist": same_plist}
+        if system_fingerprints() != baseline:
+            raise ValueError("the active baseline changed during preparation")
+    receipt = {"release": args.version, "official_commit": plan["tag"], "commit": git("rev-parse", "HEAD"),
+               "asset_sha256": plan["asset_sha256"], "patches": patches, "tests": tests,
+               "sdk": output("xcrun", "--show-sdk-version"), "compiler": output("xcrun", "clang", "--version"),
+               "macos_build": output("sw_vers", "-buildVersion"), "nvidia_archives": archives, "binaries": binaries,
+               "metal_plugin_sha256": sha256(metal / "NVMTLDriver"), "encoder_sha256": sha256(metal / "libnvencvt.dylib"),
+               "encoder_id": encoder_id if plan.get("encoder_id") else None, "installed_comparison": comparison,
+               "status": "staged / hardware and installation approval pending"}
+    if args.compare_installed:
+        # Keep platform fingerprints private. No firmware or system state is written.
+        (build_path / "system-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n")
+    (build_path / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(build_path / "receipt.json")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--release", type=lambda p: Path(p).resolve(), required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--ogkm", type=lambda p: Path(p).resolve())
+    inputs.add_argument("--nvidia-source", type=lambda p: Path(p).resolve())
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--compare-installed", action="store_true")
+    try:
+        prepare(parser.parse_args())
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"STOP: {error}\n")

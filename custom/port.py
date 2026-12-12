@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Build a new patch branch and verify every disposition before building."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def inventory():
+    return json.loads((ROOT / "custom/patches.json").read_text())
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def release(version):
+    config = inventory()
+    plan = config["releases"].get(version)
+    if not plan:
+        raise ValueError(f"{version}: add a reviewed release plan and exact tag SHA first")
+    ids = {patch["id"] for patch in config["patches"]}
+    if set(plan["patches"]) != ids:
+        raise ValueError(f"{version}: the release plan must account for exactly {sorted(ids)}")
+    if git("rev-parse", f"refs/tags/v{version}^{{commit}}") != plan["tag"]:
+        raise ValueError(f"{version}: official tag SHA does not match the reviewed release")
+    for patch in config["patches"]:
+        decision = plan["patches"][patch["id"]]
+        state = decision["state"]
+        if state not in {"applied", "adapted", "upstream"}:
+            raise ValueError(f'{patch["id"]}: unsupported or incomplete disposition')
+        if state != "applied" and not all(decision.get(key) for key in ("evidence", "tests")):
+            raise ValueError(f'{patch["id"]}: {state} requires code evidence and a regression test')
+        if not decision.get("files") or not all(
+            re.fullmatch(r"[a-f0-9]{64}", digest) for digest in decision["files"].values()
+        ):
+            raise ValueError(f'{patch["id"]}: missing reviewed file digests')
+    return config, plan
+
+
+def patch_identity(commit):
+    diff = git("show", "--format=", "--no-ext-diff", "--no-renames", commit)
+    result = subprocess.check_output(["git", "patch-id", "--stable"], input=diff + "\n", text=True)
+    return result.split()[0]
+
+
+def verify_version(version):
+    config, plan = release(version)
+    git("merge-base", "--is-ancestor", plan["tag"], "HEAD")
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("the tracked build tree is dirty")
+    patches = {}
+    for commit in git("rev-list", "--reverse", f'{plan["tag"]}..HEAD').splitlines():
+        tags = re.findall(r"^Custom-Patch: ([-A-Z0-9]+)$", git("show", "-s", "--format=%B", commit), re.M)
+        for tag in tags:
+            if tag in patches:
+                raise ValueError(f"{tag}: multiple candidate commits")
+            patches[tag] = commit
+    expected = {key for key, value in plan["patches"].items() if value["state"] != "upstream"}
+    if set(patches) != expected:
+        raise ValueError(f"unaccounted patches. Missing {sorted(expected - set(patches))}, extra {sorted(set(patches) - expected)}")
+    result = {}
+    for patch in config["patches"]:
+        key = patch["id"]
+        decision = plan["patches"][key]
+        commit = patches.get(key)
+        if decision["state"] == "applied" and patch_identity(commit) != patch["patch_id"]:
+            raise ValueError(f"{key}: commit has drifted; review and record it as adapted")
+        if decision["state"] == "adapted" and patch_identity(commit) != decision["patch_id"]:
+            raise ValueError(f"{key}: adapted commit differs from the reviewed patch")
+        if decision["state"] == "upstream":
+            git("merge-base", "--is-ancestor", decision["upstream_commit"], plan["tag"])
+        for path, digest in decision["files"].items():
+            if sha256(ROOT / path) != digest:
+                raise ValueError(f"{key}: {path} differs from the reviewed source")
+        result[key] = {"state": decision["state"], "commit": commit or decision["upstream_commit"]}
+    return config, plan, result
+
+
+def port(version):
+    config, plan = release(version)
+    if git("status", "--porcelain"):
+        raise ValueError("start the port from a clean reference branch")
+    reference = git("rev-parse", "HEAD")
+    reference_version = config["reference_version"]
+    verify_version(reference_version)
+    lower = config["releases"][reference_version]["tag"]
+    branch = f"custom/{version}-rtx5080"
+    git("switch", "-c", branch, plan["tag"])
+    # The complete tool/history commits follow the functional ones on the reference branch.
+    for commit in git("rev-list", "--reverse", f"{lower}..{reference}").splitlines():
+        patch = re.search(r"^Custom-Patch: ([-A-Z0-9]+)$", git("show", "-s", "--format=%B", commit), re.M)
+        if patch:
+            key = patch[1]
+            decision = plan["patches"][key]
+            if decision["state"] == "upstream":
+                continue
+            if decision["state"] == "adapted":
+                commit = decision["port_commit"]
+        else:
+            key = "documentation/tooling"
+        try:
+            git("cherry-pick", "-x", commit)
+        except subprocess.CalledProcessError:
+            raise ValueError(f"{key}: conflict or empty commit {commit}. Inspect the branch and resolve or abort. No build was prepared.") from None
+    return verify_version(version)[2]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("verify", "port"))
+    parser.add_argument("version")
+    args = parser.parse_args()
+    try:
+        answer = port(args.version) if args.command == "port" else verify_version(args.version)[2]
+        print(json.dumps(answer, indent=2))
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"STOP: {error}\n")
