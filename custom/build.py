@@ -34,12 +34,17 @@ def logged(log, *args, **kwargs):
 
 def macho_payload(path):
     """Fingerprint a thin x86_64 Mach-O without its code signature."""
-    data = path.read_bytes()
+    data = bytearray(path.read_bytes())
     if data[:4] != b"\xcf\xfa\xed\xfe":
         raise ValueError(f"expected a thin 64-bit Mach-O: {path}")
     offset = 32
     for _ in range(struct.unpack_from("<I", data, 16)[0]):
         command, size = struct.unpack_from("<2I", data, offset)
+        # Re-signing also changes __LINKEDIT segment sizes. Its content before
+        # the signature and its file/virtual addresses remain in the fingerprint.
+        if command == 0x19 and data[offset + 8:offset + 24].rstrip(b"\0") == b"__LINKEDIT":
+            struct.pack_into("<Q", data, offset + 32, 0)  # vmsize
+            struct.pack_into("<Q", data, offset + 48, 0)  # filesize
         if command == 0x1D:
             start, length = struct.unpack_from("<2I", data, offset + 8)
             if start + length != len(data):
