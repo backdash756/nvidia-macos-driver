@@ -132,9 +132,9 @@ static bool nvAccelLogGate(uint32_t *dropped)
 static volatile SInt64 gCntVmAlloc, gCntVmAllocBytes, gCntVmDealloc, gCntVmDeallocBytes, gCntVmRefused,
                        gCntResNew, gCntResFree, gCntMapCommit, gCntMapRelease, gCntMapFree;
 #include "../nvrm-flicker-trace.h"
-static int gNMHomeAfterCopy;
-static int gNMHomeSourceReady;
-static int gNMSkipContendedCopy;
+static int gNMHomeAfterCopy = 1;
+static int gNMHomeSourceReady = 1;
+static int gNMSkipContendedCopy = 1;
 static int gNMRequireDirectFence;
 static uint64_t gNMSequence;
 SYSCTL_PROC(_debug, OID_AUTO, nvaccel_flicker_enable, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, nmFlickerEnableHandler, "I", "Enable the root-only display trace");
