@@ -13,6 +13,8 @@ Die Basen sind `8e5351e1367fa00663312415f3a371cf7aebfa05` und `f2ca179bedcfb96ee
 
 ## Messungen
 
+Der gesonderte [Leerlaufvergleich für die NVK-Energieoption](boost.md) dokumentiert 55,11 W → 34,79 W bei unverändertem Viermonitorbetrieb.
+
 Die Vergleiche stammen aus verschiedenen Lastläufen mit Rendering und manueller Fensterbewegung. Die Werte hängen vom Aufbau, Testfenster und der Last ab.
 
 | Messung | Vergleichsstand | Korrigierter Stand |
