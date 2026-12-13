@@ -1,0 +1,48 @@
+{
+  "boost": {
+    "environment": "NVRM_610_BOOST=apps",
+    "config": "BOOST=apps",
+    "reviewed_sources": [
+      "nvk/nvk-macos.patch",
+      "nvk/nvk-perf-boost-burst.patch",
+      "nvk/nvk-boost-apps.patch",
+      "build/build_nvk.sh",
+      "plugin/NVMTLObjects.m",
+      "package/install.sh",
+      "tools/test_boost_apps.py",
+      "tools/test_install_keeps_my_settings.py"
+    ],
+    "releases": {
+      "3.3": {
+        "sources": {
+          "nvk/nvk-macos.patch": "d8c6b112c1f6b86a89035fbc484da128aa86191fadd21a81f63badb25035984b",
+          "nvk/nvk-perf-boost-burst.patch": "301229c0b0e598591f693c5f37b1f22b1cd5c17c8b877311a1b4a828e4283d30",
+          "nvk/nvk-boost-apps.patch": "d1dd9f198f1168ea48a3bb37d816336fe0631f42c95951bb7c6aa862da62325b",
+          "build/build_nvk.sh": "063021adfc405ff492934a7ab01d23e4cac1103635ae1573982c8da99c40dbcf",
+          "plugin/NVMTLObjects.m": "dbe4ade29058e803021a5eae34c5578361800afbfd234ce4e60b74e7ed15465c",
+          "package/install.sh": "35398abc4b37f115af129d58830519355acce0e8d00d29ca4047f8541b274a16",
+          "tools/test_boost_apps.py": "73c025e6078e6130b9cb9f5cbb381cd92c79e2878f8d04d814aee15aed1c0a5c",
+          "tools/test_install_keeps_my_settings.py": "9c09b1889be799e483220a223e20b81d4b8ee0eaeadab386e3cc167469bebe57"
+        },
+        "nvk_sha256": "aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0",
+        "installer_sha256": "35398abc4b37f115af129d58830519355acce0e8d00d29ca4047f8541b274a16",
+        "default_config_sha256": "2e0c42d95dc7b28162003b910b179921279867b8f59ee143f540d3e189526a2f"
+      },
+      "3.4.1": {
+        "sources": {
+          "nvk/nvk-macos.patch": "d8c6b112c1f6b86a89035fbc484da128aa86191fadd21a81f63badb25035984b",
+          "nvk/nvk-perf-boost-burst.patch": "301229c0b0e598591f693c5f37b1f22b1cd5c17c8b877311a1b4a828e4283d30",
+          "nvk/nvk-boost-apps.patch": "d1dd9f198f1168ea48a3bb37d816336fe0631f42c95951bb7c6aa862da62325b",
+          "build/build_nvk.sh": "063021adfc405ff492934a7ab01d23e4cac1103635ae1573982c8da99c40dbcf",
+          "plugin/NVMTLObjects.m": "5e9cbadfccdcffb65b7ea877f1affd3470ad7faad806b45588044bef350bb1f8",
+          "package/install.sh": "ab33af9a9165ab0eb1666e763b61a97ebed073288a7db79ac7de79bc755826c8",
+          "tools/test_boost_apps.py": "73c025e6078e6130b9cb9f5cbb381cd92c79e2878f8d04d814aee15aed1c0a5c",
+          "tools/test_install_keeps_my_settings.py": "9c09b1889be799e483220a223e20b81d4b8ee0eaeadab386e3cc167469bebe57"
+        },
+        "nvk_sha256": "aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0",
+        "installer_sha256": "ab33af9a9165ab0eb1666e763b61a97ebed073288a7db79ac7de79bc755826c8",
+        "default_config_sha256": "2e0c42d95dc7b28162003b910b179921279867b8f59ee143f540d3e189526a2f"
+      }
+    }
+  }
+}

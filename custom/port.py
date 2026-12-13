@@ -26,6 +26,21 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def verify_boost_release(version, tag):
+    rules = json.loads((ROOT / "custom/runtime-settings.json").read_text())
+    plan = rules["boost"]["releases"].get(version)
+    if not plan:
+        raise ValueError(f"{version}: review upstream boost support and installer migration in runtime-settings.json")
+    sources = rules["boost"]["reviewed_sources"]
+    if set(plan["sources"]) != set(sources):
+        raise ValueError(f"{version}: incomplete boost source review")
+    for path in sources:
+        source = subprocess.run(["git", "show", f"{tag}:{path}"], cwd=ROOT, capture_output=True)
+        if source.returncode or hashlib.sha256(source.stdout).hexdigest() != plan["sources"][path]:
+            raise ValueError(f"{version}: {path} changed; review NVRM_610_BOOST=apps before proceeding")
+    return plan
+
+
 def release(version):
     config = inventory()
     plan = config["releases"].get(version)
@@ -47,7 +62,7 @@ def release(version):
             re.fullmatch(r"[a-f0-9]{64}", digest) for digest in decision["files"].values()
         ):
             raise ValueError(f'{patch["id"]}: missing reviewed file digests')
-    return config, plan
+    return config, plan | {"boost": verify_boost_release(version, plan["tag"])}
 
 
 def patch_identity(commit):
@@ -61,6 +76,9 @@ def verify_version(version):
     git("merge-base", "--is-ancestor", plan["tag"], "HEAD")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("the tracked build tree is dirty")
+    for path, digest in plan["boost"]["sources"].items():
+        if sha256(ROOT / path) != digest:
+            raise ValueError(f"{version}: {path} differs from the reviewed boost source")
     patches = {}
     for commit in git("rev-list", "--reverse", f'{plan["tag"]}..HEAD').splitlines():
         tags = re.findall(r"^Custom-Patch: ([-A-Z0-9]+)$", git("show", "-s", "--format=%B", commit), re.M)
