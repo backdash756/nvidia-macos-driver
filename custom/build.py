@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 
+import boost
 from nmx_audio import adjust
 from port import ROOT, git, sha256, verify_version
 
@@ -78,6 +79,8 @@ def system_fingerprints():
         found[name] = {str(p.relative_to(bundle)): sha256(p) for p in bundle.rglob("*") if p.is_file()}
     if collection.is_file():
         found["auxkc"] = sha256(collection)
+    config = Path("/") / boost.CONFIG
+    found["boost_config"] = sha256(config) if config.is_file() else None
     args = subprocess.run(["/usr/sbin/nvram", "-x", "boot-args"], capture_output=True, check=False)
     found["boot_args"] = {"status": args.returncode, "sha256": hashlib.sha256(args.stdout).hexdigest()}
     return found
@@ -132,6 +135,10 @@ def prepare(args):
            if k not in {"KMS_ARCHIVE", "NVRM_PRISTINE_OGKM", "RE", "MINVER", "FB_DEFS", "NM_TAHOE", "NV_VERSION"}}
     env["NV_VERSION"] = plan["nvidia_version"]
     build_path.mkdir(parents=True)
+    run("tar", "-xzf", args.release, "-C", build_path)
+    pkgroot = build_path / "pkgroot"
+    verify_package(pkgroot)
+    boost_receipt = boost.stage(pkgroot, plan["boost"])
     ogkm = args.ogkm
     if args.nvidia_source:
         if sha256(args.nvidia_source) != plan["nvidia_asset_sha256"]:
@@ -154,7 +161,8 @@ def prepare(args):
 
     tests = {}
     all_tests = list(dict.fromkeys(plan["tests"] +
-                      [test for decision in plan["patches"].values() for test in decision.get("tests", [])]))
+                      [test for decision in plan["patches"].values() for test in decision.get("tests", [])] +
+                      ["tools/test_boost_apps.py", "tools/test_install_keeps_my_settings.py", "custom/test_boost.py"]))
     for test in all_tests:
         logged(build_path / (Path(test).stem + ".log"), "python3", ROOT / test)
         tests[test] = "passed"
@@ -172,9 +180,6 @@ def prepare(args):
         for job in jobs:
             job.result()
 
-    run("tar", "-xzf", args.release, "-C", build_path)
-    pkgroot = build_path / "pkgroot"
-    verify_package(pkgroot)
     libs = pkgroot / "Library"
     binaries = {}
     audio = libs / "Extensions/NMXAudio.kext"
@@ -216,6 +221,7 @@ def prepare(args):
             raise ValueError("the active baseline changed during preparation")
     receipt = {"release": args.version, "official_commit": plan["tag"], "commit": git("rev-parse", "HEAD"),
                "asset_sha256": plan["asset_sha256"], "patches": patches, "tests": tests,
+               "runtime_settings": {"boost": boost_receipt},
                "sdk": output("xcrun", "--show-sdk-version"), "compiler": output("xcrun", "clang", "--version"),
                "macos_build": output("sw_vers", "-buildVersion"), "nvidia_archives": archives, "binaries": binaries,
                "metal_plugin_sha256": sha256(metal / "NVMTLDriver"), "encoder_sha256": sha256(metal / "libnvencvt.dylib"),
