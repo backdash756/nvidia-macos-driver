@@ -43,8 +43,8 @@ bash "$HERE/build/warn_ceiling.sh" nvencvt "$(grep -c ': warning:' "$OUT/build.e
 [ "$(otool -D "$OUT/libnvencvt.dylib" | tail -1)" = @rpath/libnvencvt.dylib ] || { echo "STOP: install name is not @rpath/libnvencvt.dylib"; exit 1; }
 minos=$(vtool -show-build "$OUT/libnvencvt.dylib" | awk '/minos/{print $2; exit}')
 [ "$minos" = 15.0 ] || { echo "STOP: minos $minos, not 15.0"; exit 1; }
-# only the four entry points leave the library: the plugin looks up two, VideoToolbox is handed the other two
-want="_NVDecVT_CreateInstance _NVEncVT_CreateInstance _NVEncVT_Register _NVEncVT_RegisterDecoders"
+# export only the registration entry points and the two factories handed to VideoToolbox
+want="_NVDecVT_CreateInstance _NVDecVT_RegisterH264 _NVEncVT_CreateInstance _NVEncVT_Register _NVEncVT_RegisterDecoders"
 have=$(nm -gU "$OUT/libnvencvt.dylib" | awk '{print $3}' | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$have" = "$want" ] || { echo "STOP: exports are [$have], want [$want]"; exit 1; }
 echo "libnvencvt $(git -C "$HERE" rev-parse --short "$REV") sha $(shasum -a 256 "$OUT/libnvencvt.dylib" | cut -c1-8) minos $minos warnings $(grep -c ': warning:' "$OUT/build.err" || true)"

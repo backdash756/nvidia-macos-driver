@@ -59,9 +59,94 @@ if sel and shutil.which('clang') and platform.system() == 'Darwin':
             check('a list registers only in the processes it names', got[(4, 0, 0)] and not got[(4, 0, 1)] and not got[(4, 0, 2)])
             check('naming the decode service registers there and nowhere else', got[(5, 5, 1)] and not got[(5, 0, 0)])
 
+auto = function('static bool nvmtl_nvencvt_auto_h264(')
+check('the automatic H.264 path needs an unambiguous GB203', auto is not None)
+if auto and shutil.which('clang') and platform.system() == 'Darwin':
+    harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+
+static int gpu_count, next_gpu;
+static CFTypeRef profile;
+static kern_return_t matching_services(mach_port_t port, CFDictionaryRef matching, io_iterator_t *it)
+{
+    assert(CFEqual(CFDictionaryGetValue(matching, CFSTR("IOProviderClass")), CFSTR("NVRM")));
+    CFRelease(matching);
+    next_gpu = 0;
+    *it = 10;
+    return KERN_SUCCESS;
+}
+static io_object_t next_service(io_iterator_t it) { return next_gpu < gpu_count ? ++next_gpu : 0; }
+static kern_return_t release_service(io_object_t service) { return KERN_SUCCESS; }
+static CFTypeRef search_profile(io_registry_entry_t service, const io_name_t plane, CFStringRef key,
+                                CFAllocatorRef allocator, IOOptionBits options)
+{
+    assert(service == 1);
+    assert(CFEqual(key, CFSTR("nvrm-gpu-profile")));
+    return profile ? CFRetain(profile) : NULL;
+}
+#define NVMTL_IO_MAIN_PORT kIOMainPortDefault
+#define IOServiceGetMatchingServices matching_services
+#define IOIteratorNext next_service
+#define IOObjectRelease release_service
+#define IORegistryEntrySearchCFProperty search_profile
+""" + auto + r"""
+static CFDictionaryRef gpu_profile(CFStringRef chip)
+{
+    const void *key = CFSTR("chip"), *value = chip;
+    return CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+int main(void)
+{
+    unsetenv("NVMTL_NO_NVDEC");
+    assert(!nvmtl_nvencvt_auto_h264(NULL));
+    gpu_count = 1;
+    assert(!nvmtl_nvencvt_auto_h264(NULL));
+    profile = gpu_profile(CFSTR("GB202"));
+    assert(!nvmtl_nvencvt_auto_h264(NULL));
+    CFRelease(profile);
+    profile = gpu_profile(CFSTR("GB203"));
+    assert(nvmtl_nvencvt_auto_h264(NULL));
+    assert(nvmtl_nvencvt_auto_h264(""));
+    assert(!nvmtl_nvencvt_auto_h264("0"));
+    assert(!nvmtl_nvencvt_auto_h264("1"));
+    assert(!nvmtl_nvencvt_auto_h264("IINA,VTDecoderXPCService"));
+    setenv("NVMTL_NO_NVDEC", "1", 1);
+    assert(!nvmtl_nvencvt_auto_h264(NULL));
+    unsetenv("NVMTL_NO_NVDEC");
+    gpu_count = 2;
+    assert(!nvmtl_nvencvt_auto_h264(NULL));
+    CFRelease(profile);
+    return 0;
+}"""
+    with tempfile.TemporaryDirectory() as d:
+        harness_path = pathlib.Path(d) / 'auto.c'
+        binary = pathlib.Path(d) / 'auto'
+        harness_path.write_text(harness)
+        build = subprocess.run(['clang', '-Werror', '-framework', 'CoreFoundation', '-framework', 'IOKit',
+                                str(harness_path), '-o', str(binary)], capture_output=True, text=True)
+        check('GB203 eligibility compiles with IOKit and CoreFoundation', build.returncode == 0, build.stderr.strip())
+        if build.returncode == 0:
+            run = subprocess.run([str(binary)], capture_output=True, text=True)
+            check('GB203: automatic for one GPU, off for explicit settings, disabled NVDEC or an unknown GPU',
+                  run.returncode == 0, run.stderr.strip())
+
 reg = function('static void nvmtl_nvencvt_register(')
 svc = function('static void nvmtl_nvdec_in_decode_service(')
 check('the registrar can register decoders alone', reg is not None and 'NVEncVT_RegisterDecoders' in reg)
+check('the GB203 default uses the H.264 entry for apps and for XPC',
+      reg is not None and 'autoH264 ? "NVDecVT_RegisterH264"' in reg
+      and 'autoH264 && nvmtl_decode_is_delegated(me)' in reg
+      and 'nvmtl_nvencvt_register(false)' in src and 'nvmtl_nvencvt_register(true)' in src)
+dec = (root / 'vendor/nvenc/vt/nvencvt_dec.c').read_text()
+check('the H.264 entry uses the AVC registration and returns before all other codec registrations',
+      'NVDecVT_RegisterH264(int rating)\n{\n    return nvdecvt_register(rating, true);' in dec
+      and dec.index('DLOG("registered %s -> %d (rating %d)", DECODER_ID')
+          < dec.index('if (avcOnly) {')
+          < dec.index('if (NV_HEVC_HDR && !av1Vp9Only'))
 check('the decode service asks for libnvencvt after the built-in decoders',
       svc is not None and 'nvmtl_nvencvt_register(true)' in svc
       and svc.index('nvmtl_nvdec_hevc_register()') < svc.index('nvmtl_nvencvt_register(true)'))
