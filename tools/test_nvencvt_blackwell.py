@@ -179,7 +179,7 @@ if kind and have_cc:
         check('RTX 50 is Blackwell, RTX 20 and GTX 1660 are Turing, the kinds known before are unchanged, Pascal is none',
               got == ['4', '4', '4', '1', '3', '2', '5', '5', '5', '0', '0'], ' '.join(got))
 dec = (V / 'vt/nvencvt_dec.c').read_text()
-reg = function(dec, 'OSStatus NVDecVT_Register(')
+reg = function(dec, 'static OSStatus nvdecvt_register(')
 check('Blackwell registers the H.264 decoder alone',
       reg is not None and 'h264Only = gNvencvtGpu == 4' in reg and reg.count('!h264Only') == 3)
 regenc = function(vt, '__attribute__((visibility("default"))) OSStatus NVEncVT_Register(')

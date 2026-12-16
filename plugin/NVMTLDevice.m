@@ -450,8 +450,8 @@ static void nvmtl_nvenc_register(void)
 // beside ours and lets VTRating decide which one an app gets. It is the only hardware encoder on Ada, which
 // nvmtl_nvenc_register above turns away, and the only VP9 and AV1 decoder on Ada and consumer Ampere. It reports H.264
 // encoding at about 5 ms where the library we ship takes about 12.
-// NVMTL_NVENCVT, from nvrm610.conf or the environment: unset = automatic on Ada and Ampere, 0 = never, 1 = every
-// process and any card the library accepts (GTX 16 included), a list of process names = only those.
+// NVMTL_NVENCVT comes from nvrm610.conf or the environment. Unset enables the existing Ada and Ampere
+// defaults and H.264 on GB203. Set 0 to disable, 1 to enable all accepted cards and processes, or list process names.
 // This loads code into every app that encodes, so the library and the directory holding it must be
 // ours and nobody else's. The firmware taught this: it used to sit in /Users/Shared, which is mode
 // 1777, and the only permission step was a chmod that adds read bits and never takes write away, so
@@ -513,15 +513,45 @@ static void nvmtl_nmxvt_register(void)
         nvlog("nmxvt: AV1 and VP9 decoders %s in %s (%d)", st ? "NOT registered" : "REGISTERED", getprogname(), (int)st);
     });
 }
+// The decoder opens an RM device independently of the Metal accelerator. Only
+// apply the default when a single NVRM service identifies that GPU as GB203.
+static bool nvmtl_nvencvt_auto_h264(const char *sel)
+{
+    if ((sel && *sel) || getenv("NVMTL_NO_NVDEC")) return false;
+    io_iterator_t it = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(NVMTL_IO_MAIN_PORT, IOServiceMatching("NVRM"), &it) != KERN_SUCCESS)
+        return false;
+    io_service_t gpu = IOIteratorNext(it), other = IOIteratorNext(it);
+    IOObjectRelease(it);
+    bool gb203 = false;
+    if (gpu && !other) {
+        CFTypeRef profile = IORegistryEntrySearchCFProperty(gpu, kIOServicePlane, CFSTR("nvrm-gpu-profile"),
+                                                           kCFAllocatorDefault, kIORegistryIterateParents | kIORegistryIterateRecursively);
+        if (profile && CFGetTypeID(profile) == CFDictionaryGetTypeID()) {
+            CFTypeRef chip = CFDictionaryGetValue((CFDictionaryRef)profile, CFSTR("chip"));
+            gb203 = chip && CFGetTypeID(chip) == CFStringGetTypeID() && CFEqual(chip, CFSTR("GB203"));
+        }
+        if (profile) CFRelease(profile);
+    }
+    if (gpu) IOObjectRelease(gpu);
+    if (other) IOObjectRelease(other);
+    return gb203;
+}
+
 static void nvmtl_nvencvt_register(bool decodersOnly)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         const char *me = getprogname();
-        char gen[32] = "";
-        bool haveGen = nvmtl_gpu_profile_string(CFSTR("generation"), gen, sizeof gen);
-        if (!nvmtl_nvencvt_selected(getenv("NVMTL_NVENCVT"), me, haveGen ? gen : NULL)) return;
         if (!strcmp(me, "WindowServer")) return;     // the codec registrars all stay out of it
+        const char *sel = getenv("NVMTL_NVENCVT");
+        const bool autoH264 = nvmtl_nvencvt_auto_h264(sel);
+        if (autoH264 && nvmtl_decode_is_delegated(me)) return;
+        if (!autoH264) {
+            char gen[32] = "";
+            bool haveGen = nvmtl_gpu_profile_string(CFSTR("generation"), gen, sizeof gen);
+            if (!nvmtl_nvencvt_selected(sel, me, haveGen ? gen : NULL)) return;
+        }
         Dl_info di;
         if (!dladdr((const void *)nvmtl_nvencvt_register, &di) || !di.dli_fname) { nvlog("nvencvt: dladdr failed - not registering"); return; }
         char dir[1024], path[1200];
@@ -534,14 +564,16 @@ static void nvmtl_nvencvt_register(bool decodersOnly)
         void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!h) { nvlog("nvencvt: dlopen %s FAILED: %s", path, dlerror()); return; }
         typedef int32_t (*RegFn)(int);
-        const char *entry = decodersOnly ? "NVEncVT_RegisterDecoders" : "NVEncVT_Register";
+        const char *entry = autoH264 ? "NVDecVT_RegisterH264" :
+                            decodersOnly ? "NVEncVT_RegisterDecoders" : "NVEncVT_Register";
         RegFn r = (RegFn)dlsym(h, entry);
         if (!r) { nvlog("nvencvt: %s has no %s", path, entry); return; }
-        int rating = 1100;                           // above our own 1000, so the opt-in one wins where it is asked for
+        int rating = 1100;                           // above the built-in decoders' 1000
         const char *rv = getenv("NVMTL_NVENCVT_RATING");
         if (rv) { int v = atoi(rv); if (v > 0) rating = v; }
         int32_t st = r(rating);
-        nvlog("nvencvt: %s %s in %s (%s -> %d, rating %d, %s)", decodersOnly ? "decoders" : "codecs",
+        const char *scope = autoH264 ? "GB203 H.264 decoder" : decodersOnly ? "decoders" : "codecs";
+        nvlog("nvencvt: %s %s in %s (%s -> %d, rating %d, %s)", scope,
               st ? "NOT registered" : "REGISTERED", me, entry, (int)st, rating, path);
     });
 }
