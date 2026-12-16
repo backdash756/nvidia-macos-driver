@@ -967,13 +967,13 @@ static NvU32 nvdec_class(void)
 // (0xc9b0) and Turing's (0xc4b0) and were not tried on 0xc7b0, and a decoder that registers and then fails is worse than
 // none (VideoToolbox does not fall back to another decoder once it picked ours). NVENCVT_AMPERE_ALL_DEC=1 registers
 // them all anyway.
-OSStatus NVDecVT_Register(int rating)
+static OSStatus nvdecvt_register(int rating, bool avcOnly)
 {
     gDLog = getenv("NVENCVT_LOG") != NULL;
     if (!gDLog && nvencvt_flag("/tmp/nvencvt.log") == 0) { char p[64]; snprintf(p, sizeof p, "/tmp/nvencvt-%d.log", (int)getpid()); if ((gDLogF = nvencvt_out(p, "a"))) gDLog = true; }
     if (getenv("NVENCVT_NO_DEC")) return kVTCouldNotFindVideoDecoderErr;
     extern int gNvencvtGpu;   // vt/nvencvt.c: 1 Ada, 2 TU117 (GTX 1650: NVDEC 0xc4b0 has no AV1), 3 GA10x (RTX 30)
-    const bool ampere = gNvencvtGpu == 3;
+    const bool ampere = !avcOnly && gNvencvtGpu == 3;
     const bool av1Vp9Only = ampere && !getenv("NVENCVT_AMPERE_ALL_DEC");
     // Blackwell (4): H.264 alone. Its channel and NVDEC classes and the layout of its decoded planes are public
     // (open-gpu-kernel-modules, Mesa NIL) and the H.264 picture setup is nvdec_drv.h's, but no public header lists the
@@ -995,6 +995,10 @@ OSStatus NVDecVT_Register(int rating)
     if (!av1Vp9Only && !getenv("NVENCVT_NO_HEV1")) { OSStatus s3 = reg(CODEC_AVC3, info, (void *)NVDecVT_CreateInstance); DLOG("registered %s for avc3 -> %d", DECODER_ID, (int)s3); }
     CFRelease(info);
     DLOG("registered %s -> %d (rating %d)", DECODER_ID, (int)st, rating);
+    if (avcOnly) {
+        CFRelease(nr);
+        return st;
+    }
     if (NV_HEVC_HDR && !av1Vp9Only && !h264Only && !getenv("NVENCVT_NO_HEVCDEC")) {   // HEVC (NVENCVT_NO_HEVCDEC=1 leaves it out): above NullMoth's own HEVC decoder too
         const void *vh[] = { CFSTR(DECODER_ID_HEVC), CFSTR("NVDEC - HEVC - mickys/nvenc"), nr, kCFBooleanTrue };
         CFDictionaryRef ih = CFDictionaryCreate(NULL, k, vh, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1050,4 +1054,15 @@ OSStatus NVDecVT_Register(int rating)
     }
     CFRelease(nr);
     return st;
+}
+
+OSStatus NVDecVT_Register(int rating)
+{
+    return nvdecvt_register(rating, false);
+}
+
+// The plugin uses this for automatic GB203 registration in apps and the decode service.
+__attribute__((visibility("default"))) OSStatus NVDecVT_RegisterH264(int rating)
+{
+    return nvdecvt_register(rating, true);
 }
