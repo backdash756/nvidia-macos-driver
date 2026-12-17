@@ -11,6 +11,10 @@ Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 1
 
 Die Basen sind `8e5351e1367fa00663312415f3a371cf7aebfa05` und `f2ca179bedcfb96eeff35aec2947648a434850c2`. Zwischen den Tags v3.3 und v3.4.1 gibt es unter `kexts/` keine Änderungen. Die offiziellen Metal- und Encoder-Korrekturen bleiben aus dem 3.4.1-Paket erhalten. Der NVIDIA-Build verwendet 620.70.06. Der Wiederholungsbuild aus einem frischen Archiv hat 1121 RM- und 225 NVKMS-Objekte ohne Kompilierfehler erzeugt.
 
+## H.264-Hardwareabnahme
+
+Der produktive 3.3-Build enthält BUG-001. IINA und VLC dekodierten die Referenzszene ohne sichtbare Artefakte bei 0,59–0,73 ms NVDEC-Engine-Zeit pro Frame. Ein einzelner Timeout (`-12909`, 1000 ms) blieb ohne beobachtete Auswirkung. [Hardwareabnahme und Rückweg](BUG-001-ABNAHME.md)
+
 ## Messungen
 
 Der gesonderte [Leerlaufvergleich für die NVK-Energieoption](boost.md) dokumentiert 55,11 W → 34,79 W bei unverändertem Viermonitorbetrieb.

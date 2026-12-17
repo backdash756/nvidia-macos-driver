@@ -291,7 +291,10 @@
         "tools/test_nvdec_class.py",
         "tools/test_decode_delegation.py"
       ],
-      "reference_builds": []
+      "reference_builds": [
+        "70c8890cbb33c77ea29c06ca2830231acf3538c2"
+      ],
+      "hardware_acceptance": "custom/BUG-001-ABNAHME.md"
     }
   ],
   "built_only": {

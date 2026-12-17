@@ -240,7 +240,7 @@ def prepare(args):
                "status": "staged / hardware and installation approval pending"}
     if bug001:
         receipt["bug_001"] = bug001_receipt
-        receipt["status"] = "experimental / playback and installation approval pending"
+        receipt["status"] = "staged / this build needs installation approval and playback acceptance"
     if args.compare_installed:
         # Keep platform fingerprints private. No firmware or system state is written.
         (build_path / "system-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n")
