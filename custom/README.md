@@ -1,12 +1,12 @@
 # NullMoth für RTX 5080 mit vier Displays
 
-Die Referenz ist der lokal installierte und am Viermonitor-System getestete Custom-Stand 3.3. `custom/3.4.1-rtx5080` basiert auf dem offiziellen Tag v3.4.1. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
+Die Referenz ist der lokal installierte und am Viermonitor-System getestete Custom-Stand 3.3 mit BUG-001. `custom/3.4.1-rtx5080` hält den bisherigen 3.4.1-Referenzstand. Der separate 3.4.1-Port mit BUG-001 beruht auf dem offiziellen Tag v3.4.1. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
 
 [Patchinventar](patches.json) · [Mess- und Buildreferenz](regression.md) · [Energieprofil und Telemetrie](boost.md) · [Originalpatches](archive/) · [Diagnosewerkzeuge](diagnostics/)
 
 ## Erneut bauen
 
-Vorausgesetzt sind ein x86_64-Mac mit dem Tahoe-SDK (Referenz SDK 26.5, Apple clang 21.0.0), Command Line Tools und Python 3.9 oder neuer. Der Referenz-Mac läuft unter Tahoe 26.7.1, Build 25G241. Die offiziellen Archive separat herunterladen und die im Inventar hinterlegten Hashes prüfen. Die originalen Binaries für Metal, Video und weitere Paketkomponenten stammen beim Build aus dem passenden offiziellen Paket.
+Vorausgesetzt sind ein x86_64-Mac mit dem Tahoe-SDK (Referenz SDK 26.5, Apple clang 21.0.0), Command Line Tools und Python 3.9 oder neuer. Der Referenz-Mac läuft unter Tahoe 26.7.1, Build 25G241. Die offiziellen Archive separat herunterladen und die im Inventar hinterlegten Hashes prüfen. Der Build übernimmt die übrigen Paketkomponenten aus dem offiziellen Archiv und kompiliert für BUG-001 das zusammengehörige Metal-Plugin und die NVENCVT-Bibliothek.
 
 ```sh
 git switch custom/3.3-rtx5080
@@ -19,10 +19,11 @@ curl -fL -o .git/local/nullmoth-nvidia-3.3.tar.gz \
 python3 custom/build.py 3.3 \
   --release .git/local/nullmoth-nvidia-3.3.tar.gz \
   --nvidia-source .git/local/ogkm-620.70.06.tar.gz \
+  --bug001-inputs "$pinned_userland_inputs" \
   --out .git/local/build-3.3
 ```
 
-Für 3.4.1 den anderen Branch und das entsprechende offizielle 3.4.1-Archiv verwenden. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
+Die gepinnten Eingaben für BUG-001 sind in der Abnahme dokumentiert. Für den 3.4.1-Port mit BUG-001 den experimentellen Portierungsbranch und das offizielle 3.4.1-Archiv verwenden. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
 
 Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezielte NMXAudio-Plist-Änderung. Der OS-Selektor erhält dieselbe NVAccel-Binärdatei im Tahoe-Slot. Die Version für macOS 15 bleibt offiziell. Die neue Paketdateiliste wird vollständig mit SHA-256 geprüft. Das Versions- und Abhängigkeitsmodell stammt aus dessen Plists. Relevante Mach-O-UUIDs, der Encoder-Installname, die geprüften Git-Commits, Einzeltests und Dateihashes stehen in `receipt.json`. Das Paket ist zur lokalen Prüfung vorbereitet. Der Buildbefehl schreibt ausschließlich in den privaten Ausgabeordner.
 
@@ -38,6 +39,6 @@ Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezi
 
 Die Upstream-Korrektur für Hardware-YUV420 wird in beiden aktuellen Plänen über den Originalpatch und den NVIDIA-Patchkettentest abgedeckt. Das ursprüngliche GPU-Warte-Experiment ist als Patch archiviert und bleibt aus dem Build.
 
-## Experimenteller H.264-Fix für GB203
+## H.264-Fix für GB203
 
-Build, Portierung und spätere Abnahme stehen unter [BUG-001-Abnahme](BUG-001-ABNAHME.md).
+Hardwarefreigabe, Build, Portierung und Rückweg stehen unter [BUG-001-Abnahme](BUG-001-ABNAHME.md).
