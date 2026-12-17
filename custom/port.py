@@ -115,7 +115,7 @@ def port(version):
     reference_version = config["reference_version"]
     verify_version(reference_version)
     lower = config["releases"][reference_version]["tag"]
-    branch = f"custom/{version}-rtx5080"
+    branch = config.get("branch_template", "custom/{version}-rtx5080").format(version=version)
     git("switch", "-c", branch, plan["tag"])
     # The complete tool/history commits follow the functional ones on the reference branch.
     for commit in git("rev-list", "--reverse", f"{lower}..{reference}").splitlines():

@@ -13,6 +13,7 @@ import struct
 import subprocess
 
 import boost
+import bug001_userland
 from nmx_audio import adjust
 from port import ROOT, git, sha256, verify_version
 
@@ -122,9 +123,13 @@ def finalize_package(pkgroot, version, binaries):
 
 def prepare(args):
     _, plan, patches = verify_version(args.version)
+    bug001 = patches.get("BUG-001")
+    rebuild_userland = bug001 and bug001["state"] in {"applied", "adapted"}
+    if bool(args.bug001_inputs) != bool(rebuild_userland):
+        raise ValueError("BUG-001 local dispositions require --bug001-inputs; upstream builds use the release pair")
     build_path = args.out.resolve()
     # An untracked, private path also prevents accidental git add of release binaries.
-    if not build_path.is_relative_to(Path(git("rev-parse", "--absolute-git-dir")) / "local"):
+    if not build_path.is_relative_to(Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "local"):
         raise ValueError("build output must be under .git/local/")
     if build_path.exists():
         raise ValueError(f"output already exists: {build_path}")
@@ -203,6 +208,12 @@ def prepare(args):
         run("codesign", "--force", "--sign", "-", target)
         binaries[name] = describe(target, name)
     metal = libs / "GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
+    bug001_receipt = None
+    if rebuild_userland:
+        bug001_receipt = bug001_userland.build_pair(
+            args.bug001_inputs, build_path / "bug-001-userland", metal.parents[1], args.version)
+    elif bug001:
+        bug001_receipt = {"binaries": bug001_userland.inspect_pair(metal.parents[1])}
     encoder_id = output("otool", "-D", metal / "libnvencvt.dylib").splitlines()[-1]
     if plan.get("encoder_id") and encoder_id != plan["encoder_id"]:
         raise ValueError(f"unexpected released encoder install name: {encoder_id}")
@@ -225,8 +236,11 @@ def prepare(args):
                "sdk": output("xcrun", "--show-sdk-version"), "compiler": output("xcrun", "clang", "--version"),
                "macos_build": output("sw_vers", "-buildVersion"), "nvidia_archives": archives, "binaries": binaries,
                "metal_plugin_sha256": sha256(metal / "NVMTLDriver"), "encoder_sha256": sha256(metal / "libnvencvt.dylib"),
-               "encoder_id": encoder_id if plan.get("encoder_id") else None, "installed_comparison": comparison,
+               "encoder_id": encoder_id if plan.get("encoder_id") or bug001 else None, "installed_comparison": comparison,
                "status": "staged / hardware and installation approval pending"}
+    if bug001:
+        receipt["bug_001"] = bug001_receipt
+        receipt["status"] = "experimental / playback and installation approval pending"
     if args.compare_installed:
         # Keep platform fingerprints private. No firmware or system state is written.
         (build_path / "system-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n")
@@ -241,6 +255,7 @@ if __name__ == "__main__":
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--ogkm", type=lambda p: Path(p).resolve())
     inputs.add_argument("--nvidia-source", type=lambda p: Path(p).resolve())
+    parser.add_argument("--bug001-inputs", type=lambda p: Path(p).resolve())
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--compare-installed", action="store_true")
     try:
