@@ -37,3 +37,7 @@ Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezi
 7. Erst mit separater Installationsfreigabe eine Backuplessung des aktiven Stands und den eigentlichen Einbau planen. Danach den lesenden Boost-Check aus [Energieprofil](boost.md) ausführen und am Mac vier 4K-Modi bei 180/60/60/60 Hz, alle vier Audio-Endpunkte mitsamt tatsächlicher Wiedergabe, die Startwerte, Renderlast, Cursor/Fensterbewegung und längere Wiederholungsdauer testen. Die Beobachtung mit zwei, drei und vier aktiven Heads erfassen. Hardwarebestätigung und Langzeitergebnis getrennt vom Build dokumentieren.
 
 Die Upstream-Korrektur für Hardware-YUV420 wird in beiden aktuellen Plänen über den Originalpatch und den NVIDIA-Patchkettentest abgedeckt. Das ursprüngliche GPU-Warte-Experiment ist als Patch archiviert und bleibt aus dem Build.
+
+## Experimenteller H.264-Fix für GB203
+
+Build, Portierung und spätere Abnahme stehen unter [BUG-001-Abnahme](BUG-001-ABNAHME.md).
