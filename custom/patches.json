@@ -270,6 +270,28 @@
       "reference_builds": [
         "2B3A98BB"
       ]
+    },
+    {
+      "id": "BUG-001",
+      "component": "NVMTL/NVENCVT",
+      "description": "Use the AVC-only NVENCVT entry by default for one unambiguous GB203 GPU",
+      "depends_on": [],
+      "reference_commit": "8554a93ae65f65d7de609e5b90b0b6459ed2f680",
+      "patch_id": "786e50acc7744aaa9d49cef61d36eb7b8213e034",
+      "files": [
+        "build/build_nvencvt.sh",
+        "plugin/NVMTLDevice.m",
+        "tools/test_nvencvt_blackwell.py",
+        "tools/test_nvencvt_selection.py",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvencvt_selection.py",
+        "tools/test_nvencvt_blackwell.py",
+        "tools/test_nvdec_class.py",
+        "tools/test_decode_delegation.py"
+      ],
+      "reference_builds": []
     }
   ],
   "built_only": {
@@ -381,6 +403,25 @@
             "kexts/NVRM/patches/620-yuv420-hw.patch": "05573b92f0ce17f57473e23d1d20d256e0f687cc0bf2541175df55813c1ba9d8"
           },
           "evidence": "The KAPI patch retries the same timing only for hardware YUV420. The source and patch chain agree across both official tags; tools/test_patch_chain.sh applies all seven patches to the pristine input."
+        },
+        "BUG-001": {
+          "state": "adapted",
+          "tests": [
+            "tools/test_nvencvt_selection.py",
+            "tools/test_nvencvt_blackwell.py",
+            "tools/test_nvdec_class.py",
+            "tools/test_decode_delegation.py"
+          ],
+          "files": {
+            "build/build_nvencvt.sh": "898d38942cb6bd4e6c8691f876dbd7c3f3a0c96d075422f00aecec46d8023ab3",
+            "plugin/NVMTLDevice.m": "2522d5902d18a524aee0e7e210934240a603631ea964075f4376a7377d97c8b6",
+            "tools/test_nvencvt_blackwell.py": "ae3489479874eeaced195247c1ae1409778151b0e48b0088b46f876e5da86566",
+            "tools/test_nvencvt_selection.py": "e6360a0822b80367800d6c2550f91a89d9793ae9d23628195a1c3a82332d11ef",
+            "vendor/nvenc/vt/nvencvt_dec.c": "34130897d78a6ca76397c05c31a8d24ad092185041053316c0e1c1b0c0865931"
+          },
+          "patch_id": "d0abda58384af9d0b5fa78c8553083c1f0096de0",
+          "port_commit": "3dec57f15d6cfea8fd0b80238900a987f033580a",
+          "evidence": "Three-way cherry-pick on 3.3. Only the encoder build script hunk context differs between tags."
         }
       },
       "tests": [
@@ -495,6 +536,22 @@
             "kexts/NVRM/patches/620-yuv420-hw.patch": "05573b92f0ce17f57473e23d1d20d256e0f687cc0bf2541175df55813c1ba9d8"
           },
           "evidence": "The KAPI patch retries the same timing only for hardware YUV420. The source and patch chain agree across both official tags; tools/test_patch_chain.sh applies all seven patches to the pristine input."
+        },
+        "BUG-001": {
+          "state": "applied",
+          "tests": [
+            "tools/test_nvencvt_selection.py",
+            "tools/test_nvencvt_blackwell.py",
+            "tools/test_nvdec_class.py",
+            "tools/test_decode_delegation.py"
+          ],
+          "files": {
+            "build/build_nvencvt.sh": "84971c1e5d1f82f857b074b991bfc1ddb6f8c9035805b455111a1231f61b37af",
+            "plugin/NVMTLDevice.m": "2522d5902d18a524aee0e7e210934240a603631ea964075f4376a7377d97c8b6",
+            "tools/test_nvencvt_blackwell.py": "ae3489479874eeaced195247c1ae1409778151b0e48b0088b46f876e5da86566",
+            "tools/test_nvencvt_selection.py": "e6360a0822b80367800d6c2550f91a89d9793ae9d23628195a1c3a82332d11ef",
+            "vendor/nvenc/vt/nvencvt_dec.c": "34130897d78a6ca76397c05c31a8d24ad092185041053316c0e1c1b0c0865931"
+          }
         }
       },
       "tests": [
@@ -507,5 +564,6 @@
         "tools/test_flip_latch_counters.py"
       ]
     }
-  }
+  },
+  "branch_template": "experiment/bug-001-{version}-rtx5080"
 }

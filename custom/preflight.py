@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from build import describe, system_fingerprints
+from bug001_userland import inspect_pair
 from port import git
 
 KERNELS = Path("/System/Library/KernelCollections")
@@ -29,10 +30,14 @@ def inspect(path):
 
 def preflight(folder):
     folder = folder.resolve()
-    local = Path(git("rev-parse", "--absolute-git-dir")) / "local"
+    local = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "local"
     if not folder.is_relative_to(local) or folder == local:
         raise ValueError("build folder must be under .git/local/")
     receipt = json.loads((folder / "receipt.json").read_text())
+    if "bug_001" in receipt:
+        bundle = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle"
+        if inspect_pair(bundle) != receipt["bug_001"]["binaries"]:
+            raise ValueError("BUG-001 plugin and decoder no longer match the build receipt")
     stage = folder / "collection-input"
     output = folder / "test-aux.kc"
     if output.exists():
