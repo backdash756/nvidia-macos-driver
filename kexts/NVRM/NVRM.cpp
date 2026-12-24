@@ -209,7 +209,7 @@ private:
     NvrmHdaMsiRoute fHdaMsiSaved = {};
     IOLock *fHdaMsiLock = nullptr;
     void saveHdaMsi(const char *phase);
-    void repairHdaMsi();
+    void repairHdaMsi(bool finalAttempt);
     void gpuSuspend();
     void gpuResume();
     void rtd3Arm();   // opt-in D3cold (nvrtd3=1): kexts/NVRM/nv_rtd3.cpp
@@ -2449,16 +2449,19 @@ void NVRM::saveHdaMsi(const char *phase)
         (unsigned)direct, (unsigned)topology, (unsigned)present, (unsigned)retained);
 }
 
-void NVRM::repairHdaMsi()
+void NVRM::repairHdaMsi(bool finalAttempt)
 {
+    const char *phase = finalAttempt ? "late" : "early";
     if (!fHdaMsiLock) return;
     IOLockLock(fHdaMsiLock);
     const auto saved = fHdaMsiSaved;
-    fHdaMsiSaved = {};
+    // Keep the pre-sleep route for the final check even if the native audio
+    // PCI function is not yet ready or is reprogrammed during GPU resume.
+    if (finalAttempt) fHdaMsiSaved = {};
     IOLockUnlock(fHdaMsiLock);
-    if (!saved.valid) { LOG("HDA MSI wake: no verified saved route"); return; }
+    if (!saved.valid) { LOG("HDA MSI wake %s: no verified saved route", phase); return; }
     IOPCIDevice *hda = nvrmHdaSibling(fPCI);
-    if (!hda) return;
+    if (!hda) { LOG("HDA MSI wake %s: sibling unavailable", phase); return; }
     const auto current = nvrmReadHdaMsi(hda);
     bool oldPresent = false, newPresent = false;
     bool verified = nvrmHdaMsiCpus(nvrmMsiDestination(saved), nvrmMsiDestination(current),
@@ -2480,14 +2483,16 @@ void NVRM::repairHdaMsi()
                     hda->configWrite32(msi + 4, current.address);
             }
             hda->configWrite32(msi + 16, current.mask);
-            LOG("HDA MSI wake: invalid destination %u -> %u, address readback %08x data %04x control %04x mask %08x",
-                nvrmMsiDestination(current), nvrmMsiDestination(saved),
+            LOG("HDA MSI wake %s: invalid destination %u -> %u, address readback %08x data %04x control %04x mask %08x",
+                phase, nvrmMsiDestination(current), nvrmMsiDestination(saved),
                 hda->configRead32(msi + 4), hda->configRead16(msi + 12),
                 hda->configRead16(msi + 2), hda->configRead32(msi + 16));
+        } else {
+            LOG("HDA MSI wake %s: route changed before mask; repair skipped", phase);
         }
     } else {
-        LOG("HDA MSI wake: repair skipped (address %08x -> %08x data %04x -> %04x topology %u old %u new %u)",
-            saved.address, current.address, saved.data, current.data,
+        LOG("HDA MSI wake %s: repair skipped (address %08x -> %08x data %04x -> %04x topology %u old %u new %u)",
+            phase, saved.address, current.address, saved.data, current.data,
             (unsigned)verified, (unsigned)oldPresent, (unsigned)newPresent);
     }
     hda->release();
@@ -2530,6 +2535,9 @@ void NVRM::gpuResume()
     LOG("wake #%u: resuming the GPU", fPmCycles);
     nv_xnu_pm_take();
     bool ok = pciRestoreAfterWake() && gpuAnswers();
+    // HDAU resumes independently of the GPU. Restore its valid MSI target
+    // before native codec enumeration, rather than after the slow RM resume.
+    if (ok) repairHdaMsi(false);
     if (ok) enableAspmL1();   // the link comes back with whatever IOPCIFamily restored
     if (fIntSrc) fIntSrc->enable();
     NV_STATUS st = ok ? rm_power_management(NULL, &fNv, NV_PM_ACTION_RESUME) : NV_ERR_GPU_IS_LOST;
@@ -2544,7 +2552,7 @@ void NVRM::gpuResume()
     LOG("wake #%u: rm_power_management(RESUME) -> 0x%x, user channels restarted -> 0x%x, %llu ms - %s", fPmCycles,
         (unsigned)st, (unsigned)cst, ns / 1000000ULL,
         ok ? "GPU running, telling the framebuffers" : "GPU LOST: NVKMS refuses all display work until a restart");
-    if (ok) repairHdaMsi();
+    if (ok) repairHdaMsi(true);
     notifyFramebuffers(ok ? 1 : 2);
 }
 
