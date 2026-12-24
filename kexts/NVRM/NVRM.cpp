@@ -2508,16 +2508,17 @@ bool NVRM::pciRestoreAfterWake()
     if (!s.valid) { LOG("wake: no saved config - leaving what IOPCIFamily restored"); return true; }
     if (fPCI->configRead16(0x00) != 0x10de) { LOG("wake: config space answers vendor 0x%04x - the GPU is not on the bus", fPCI->configRead16(0x00)); return false; }
     unsigned fixed = 0;
-    // Armed before the first write of either block below (and only then): console off when it sits in this card's BAR1, the
-    // audio function and the other siblings with memory decode off. Put back when the function returns.
+    // Preserve console protection. Quiesce siblings for bridge/window or BAR address changes,
+    // but leave their independent decoders intact for a function-local size restore.
     NvrmMoveQuiet wakeQuiet; bool wakeArmed = false;
-    auto armWake = [&]() {
+    auto armWake = [&](bool quietSiblings) {
         if (wakeArmed) return;
         wakeArmed = true;
         const UInt64 con = nvrmConsoleBase();
         wakeQuiet.silence(nvrmConsoleInOldBar1(con, fNv.bars[NV_GPU_BAR_INDEX_FB].cpu_address, fNv.bars[NV_GPU_BAR_INDEX_FB].size, nvrmVerboseBoot()), con);
-        wakeQuiet.siblings(fPCI);
+        if (quietSiblings) wakeQuiet.siblings(fPCI);
     };
+    bool bridgeUnchanged = false;
     if (s.rp) {
         bool winDiff = false;
         for (unsigned i = 0; i < 6; i++) {
@@ -2527,7 +2528,7 @@ bool NVRM::pciRestoreAfterWake()
             if ((cur ^ s.rpWin[i]) & mask) { LOG("wake: root port @0x%02x is 0x%08x, was 0x%08x", 0x18 + i * 4, cur, s.rpWin[i]); winDiff = true; }
         }
         if (winDiff) {   // same order as placeLargeBar1: close the prefetchable window, set the upper halves, reopen it
-            armWake();
+            armWake(true);
             s.rp->configWrite32(0x18, s.rpWin[0]); s.rp->configWrite16(0x1c, (UInt16)s.rpWin[1]); s.rp->configWrite32(0x20, s.rpWin[2]);
             s.rp->configWrite32(0x24, 0x0000fff0);
             s.rp->configWrite32(0x28, s.rpWin[4]); s.rp->configWrite32(0x2c, s.rpWin[5]);
@@ -2535,19 +2536,22 @@ bool NVRM::pciRestoreAfterWake()
             fixed++;
         }
         UInt16 rc = s.rp->configRead16(0x04);
+        bridgeUnchanged = !winDiff && ((rc & 0x6) == (s.rpCmd & 0x6));
         if ((rc & 0x6) != (s.rpCmd & 0x6)) { s.rp->configWrite16(0x04, rc | (s.rpCmd & 0x6)); fixed++; }
     }
-    bool gpuDiff = false;
+    bool gpuDiff = false, barDiff = false;
     for (unsigned i = 0; i < s.rbCount; i++) {
         UInt32 cur = fPCI->extendedConfigRead32(s.rbOff[i]);
         if ((cur & 0x3f00) != (s.rbCtl[i] & 0x3f00)) { LOG("wake: ReBAR control @0x%x is 0x%08x, was 0x%08x", s.rbOff[i], cur, s.rbCtl[i]); gpuDiff = true; }
     }
     for (unsigned i = 0; i < 6; i++) {
         UInt32 cur = fPCI->configRead32(0x10 + i * 4);
-        if (cur != s.bar[i]) { LOG("wake: BAR register @0x%02x is 0x%08x, was 0x%08x", 0x10 + i * 4, cur, s.bar[i]); gpuDiff = true; }
+        if (cur != s.bar[i]) { LOG("wake: BAR register @0x%02x is 0x%08x, was 0x%08x", 0x10 + i * 4, cur, s.bar[i]); gpuDiff = true; barDiff = true; }
     }
     if (gpuDiff) {   // PCIe 7.8.6: resize only while memory decode is off; the BARs follow the new sizes
-        armWake();
+        const bool functionOnly = bridgeUnchanged && !barDiff;
+        armWake(!functionOnly);
+        if (functionOnly) LOG("wake: ReBAR-size-only restore; sibling memory decode left intact");
         UInt16 cmd = fPCI->configRead16(0x04);
         fPCI->configWrite16(0x04, cmd & ~0x2);
         for (unsigned i = 0; i < s.rbCount; i++) fPCI->extendedConfigWrite32(s.rbOff[i], s.rbCtl[i]);
