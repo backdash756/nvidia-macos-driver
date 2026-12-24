@@ -41,8 +41,7 @@ def move_ok(src):
 def wake_ok(src):
     b = fn(src, 'bool NVRM::pciRestoreAfterWake()')
     first = min(b.index('s.rp->configWrite32(0x18, s.rpWin[0])'), b.index('fPCI->configWrite16(0x04, cmd & ~0x2)'))
-    arms = [i for i in range(len(b)) if b.startswith('armWake();', i)]
-    return len(arms) == 2 and 0 <= b.find('armWake();') < first
+    return 0 <= b.find('armWake(true);') < first and 'armWake(!functionOnly);' in b
 
 
 def probe_ok(src):
@@ -76,10 +75,15 @@ arm("boot move: the old silencing after PLACED is gone", 'kPEDisableScreen' not 
 w = fn(new, 'bool NVRM::pciRestoreAfterWake()')
 arm("wake: the guard exists before the first write", w.index('NvrmMoveQuiet wakeQuiet') < w.index('s.rp->configWrite32(0x18, s.rpWin[0])'))
 arm("wake: armed before the window rewrite AND before the BAR/ReBAR rewrite (two call sites, each ahead of its writes)",
-    w.count('armWake();') == 2 and w.index('armWake();') < w.index('s.rp->configWrite32(0x18, s.rpWin[0])')
-    and w.rindex('armWake();') < w.index('fPCI->configWrite16(0x04, cmd & ~0x2)'))
+    w.count('armWake(true);') == 1 and w.index('armWake(true);') < w.index('s.rp->configWrite32(0x18, s.rpWin[0])')
+    and w.index('armWake(!functionOnly);') < w.index('fPCI->configWrite16(0x04, cmd & ~0x2)'))
 arm("wake: only when something differs (arming is inside the winDiff and gpuDiff branches, not unconditional)",
-    w.index('if (winDiff) {') < w.index('armWake();') and w.index('if (gpuDiff) {') < w.rindex('armWake();'))
+    w.index('if (winDiff) {') < w.index('armWake(true);') and w.index('if (gpuDiff) {') < w.index('armWake(!functionOnly);'))
+arm("wake: size-only restore requires known unchanged bridge and unchanged BAR registers",
+    'const bool functionOnly = bridgeUnchanged && !barDiff;' in w
+    and 'bridgeUnchanged = !winDiff && ((rc & 0x6) == (s.rpCmd & 0x6));' in w
+    and 'if (quietSiblings) wakeQuiet.siblings(fPCI);' in w
+    and 'gpuDiff = true; barDiff = true;' in w)
 arm("wake: the console test is against this card's BAR1 aperture", 'fNv.bars[NV_GPU_BAR_INDEX_FB].cpu_address' in w)
 arm("wake: the order check passes on the fixed source", wake_ok(new))
 
