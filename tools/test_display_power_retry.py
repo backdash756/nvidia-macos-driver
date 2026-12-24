@@ -23,6 +23,7 @@ fixture = r'''
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
+#include "nvrm-family-wake.h"
 using IOReturn=int;
 struct IOService {};
 enum { kIOPMAckImplied=0, kIOFBNotifyDidPowerOn=1, kIOFBNotifyWillPowerOff=2 };
@@ -43,7 +44,8 @@ static void clock_interval_to_deadline(unsigned ms,int,uint64_t *deadline) { *de
 #define FBLOGV(...) ((void)0)
 struct NVRMNVDAFramebuffer {
     bool fHeadSlept=false, fModeSet=true, sleepOK=true, wakeOK=true;
-    bool fPowerOn=true, pagingState=true, fSysSlept=false, gpuReady=true;
+    bool fPowerOn=true, pagingState=true, gpuReady=true;
+    NVRMFamilyWakeState fFamilyWake;
     unsigned familyWakes=0;
     void *fSurf=this;
     unsigned fHead=0, sleeps=0, wakes=0, notifications=0, audioPublishes=0;
@@ -58,7 +60,14 @@ struct NVRMNVDAFramebuffer {
     bool reflip() { wakes++; return wakeOK; }
     void handleEvent(int event) { if(event==kIOFBNotifyDidPowerOn) notifications++; }
     bool rmGpuReady() { return gpuReady; }
-    void familyDidWake() { familyWakes++; notifications++; pagingState=true; }
+    bool noteFamilyWake(NVRMFamilyWakeState::Event event) {
+        unsigned state=fFamilyWake.advance(event);
+        if (NVRMFamilyWakeState::isReady(state)) scheduleCall(fGpuWake,0);
+        return NVRMFamilyWakeState::hasPending(state);
+    }
+    void finishFamilyWake() {
+        if (fFamilyWake.claim()) { familyWakes++; notifications++; pagingState=true; }
+    }
     bool setHeadPower(bool awake);
     IOReturn setPowerState(unsigned long ordinal,IOService *device);
 };
@@ -102,10 +111,18 @@ int main() {
     // a display wake before NVRM resumed the GPU pushes nothing and leaves the head for NVRM's resume to light
     wakes=f.wakes; unsigned notes=f.notifications; f.setPowerState(1,nullptr);
     assert(f.fHeadSlept && f.wakes==wakes && f.fPowerOn && f.notifications==notes+1 && !f.familyWakes);
-    // the first power-on after a system sleep lights the head and does the family's wake work once
-    f.setPowerState(0,nullptr); f.gpuReady=true; f.fSysSlept=true; f.pagingState=false;
+    // The first power-on lights the head and acknowledges PM while the family wake is still pending.
+    f.setPowerState(0,nullptr); f.gpuReady=true; f.pagingState=false;
+    f.noteFamilyWake(NVRMFamilyWakeState::GpuStandby);
+    f.noteFamilyWake(NVRMFamilyWakeState::GpuResumed);
     notes=f.notifications; f.setPowerState(1,nullptr);
-    assert(!f.fHeadSlept && f.wakes==wakes+1 && f.familyWakes==1 && !f.fSysSlept && f.pagingState);
+    assert(!f.fHeadSlept && f.wakes==wakes+1 && !f.familyWakes && f.fFamilyWake.pending() && !f.pagingState);
+    assert(f.notifications==notes && !f.fFamilyWake.ready());
+    f.finishFamilyWake(); assert(!f.familyWakes);
+    f.noteFamilyWake(NVRMFamilyWakeState::RootPoweredOn);
+    assert(f.familyWakes==0 && f.fFamilyWake.ready() && lastMs==0);
+    f.finishFamilyWake();
+    assert(f.familyWakes==1 && !f.fFamilyWake.pending() && f.pagingState);
     assert(f.notifications==notes+1);
     f.setPowerState(1,nullptr); assert(f.familyWakes==1 && f.notifications==notes+2);
     // DDC/CI is told about every power transition, awake or asleep, so a sleeping monitor is not sent commands
@@ -117,6 +134,6 @@ int main() {
 with tempfile.TemporaryDirectory() as directory:
     path = pathlib.Path(directory)
     (path / 'test.cpp').write_text(fixture + methods + wake_retry + checks)
-    subprocess.run(['clang++', '-std=c++17', '-pthread', str(path / 'test.cpp'),
+    subprocess.run(['clang++', '-std=c++17', '-pthread', '-I', str(root / 'kexts/NVRMFB/fb'), str(path / 'test.cpp'),
                     '-o', str(path / 'test')], check=True)
     subprocess.run([str(path / 'test')], check=True)

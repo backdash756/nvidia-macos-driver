@@ -11,6 +11,9 @@
 #endif
 #include <IOKit/IOService.h>
 #include <IOKit/IOCommandGate.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
+#include "nvrm-family-wake.h"
 #include <IOKit/IOLib.h>
 #include <sys/sysctl.h>
 #include <sys/vnode.h>
@@ -826,7 +829,10 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     // System sleep: NVRM puts the GPU in standby (NVKMS turns every head off) and resumes it on wake, telling each
     // framebuffer through callPlatformFunction("NVRMGpuPower"). The head is lit again only once the GPU is back.
     bool fPowerOn = true;                 // this framebuffer's own power state (display sleep / system sleep)
-    bool fSysSlept = false;               // NVRM put the GPU in standby since this framebuffer last powered on
+    NVRMFamilyWakeState fFamilyWake;
+    IONotifier *fRootPowerInterest = nullptr;
+    static IOReturn rootPowerInterest(void *, void *, UInt32, IOService *, void *, vm_size_t);
+    bool noteFamilyWake(NVRMFamilyWakeState::Event event);
 
     thread_call_t fGpuWake = nullptr;
     unsigned fWakeRetries = 0;   // refused display wakes retried since the last good one (bounded, see wakeRetry)
@@ -834,6 +840,7 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     static void gpuWakeFire(thread_call_param_t p0, thread_call_param_t);
     bool rmGpuReady();
     void familyDidWake();
+    bool ensureWakeGate();
     IOReturn familyDidWakeGated(void *, void *, void *, void *);
     IOCommandGate *fWakeGate = nullptr;
     // WillSleep(false) deliveries since the last full wake. IOGraphics sends one per system sleep, also when the sleep
@@ -3471,6 +3478,11 @@ bool NVRMNVDAFramebuffer::start(IOService *provider)
                                        : fHwVblWanted ? "deferred until NVKMS latches a flip on this head" : "not available - the timer stays the VBL");
     fReflip = nvrmfbCall(reflipFire, this);
     fGpuWake = nvrmfbCall(gpuWakeFire, this);
+    // Use the same priority kernel interest as IOGraphics. XNU may filter
+    // the legacy general-interest notifications during a graphics capability transition.
+    fRootPowerInterest = registerPrioritySleepWakeInterest(&NVRMNVDAFramebuffer::rootPowerInterest, this);
+    FBLOG("wake trace: head %u root power interest %s, GPU wake call %s", fHead,
+          fRootPowerInterest ? "registered" : "FAILED", fGpuWake ? "allocated" : "FAILED");
     FBLOG("reflip keep-alive NOT armed: enableController's modeset owns the head, no boot-time re-syncs");
     fBars = nvrmfbCall(barsFire, this);
     uint32_t hudGate = 0;
@@ -3517,6 +3529,7 @@ void NVRMNVDAFramebuffer::stop(IOService *provider)
         fStopping = 1;
         IOSimpleLockUnlockEnableInterrupt(fFlipCacheLock, state);
     }
+    if (fRootPowerInterest) { fRootPowerInterest->remove(); fRootPowerInterest = nullptr; }
     if (fHwVblCb && fKms && fDev) {
         fKms->unregisterVblankIntrCallback(fDev, fHead, fHwVblCb); fHwVblCb = nullptr;
     }
@@ -5167,14 +5180,16 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
     if (functionName && functionName->isEqualTo("NVRMGpuPower")) {   // from NVRM: 0 standby, 1 resumed, 2 lost
         const uintptr_t st = (uintptr_t)param1;
         FBLOG("wake trace: head %u GPU notification %lu, system slept %u, display on %u",
-              fHead, (unsigned long)st, (unsigned)fSysSlept, (unsigned)fPowerOn);
+              fHead, (unsigned long)st, (unsigned)fFamilyWake.pending(), (unsigned)fPowerOn);
         if (st == 0) {
             if (fModeSet && fSurf) fHeadSlept = true;   // nvKmsSuspend shuts every head down
-            fSysSlept = true;                            // the next power-on is a system wake (familyDidWake)
+            noteFamilyWake(NVRMFamilyWakeState::GpuStandby);
             FBLOG("GPU going to standby: head %u off with it", fHead);
         } else if (st == 1) {
+            noteFamilyWake(NVRMFamilyWakeState::GpuResumed);
             if (fGpuWake) scheduleCall(fGpuWake, 0);
         } else {
+            noteFamilyWake(NVRMFamilyWakeState::GpuLost);
             FBLOG("GPU lost on wake: head %u stays dark (restart needed)", fHead);
         }
         return kIOReturnSuccess;
@@ -5691,7 +5706,8 @@ bool NVRMNVDAFramebuffer::setHeadPower(bool awake)
 IOReturn NVRMNVDAFramebuffer::setPowerState(unsigned long ordinal, IOService *device)
 {
     FBLOG("wake trace: head %u setPowerState %lu enter, system slept %u, paging %u, head slept %u",
-          fHead, (unsigned long)ordinal, (unsigned)fSysSlept, (unsigned)pagingState, (unsigned)fHeadSlept);
+          fHead, (unsigned long)ordinal, (unsigned)fFamilyWake.pending(), (unsigned)pagingState, (unsigned)fHeadSlept);
+    if (!ordinal) noteFamilyWake(NVRMFamilyWakeState::DisplayOff);
     ddcSetPowered(ordinal != 0);
     FBLOG("wake trace: head %u DDC power returned for ordinal %lu", fHead, ordinal);
     if (ordinal) {
@@ -5701,20 +5717,14 @@ IOReturn NVRMNVDAFramebuffer::setPowerState(unsigned long ordinal, IOService *de
         // Field logs (7 machines, 171 refused wakes, always rc -1): NVKMS answered "ioctl 9 refused ... pm running" because it
         // had not finished its own resume yet, and nothing tried again, so the head stayed dark until the next sleep.
         if (!setHeadPower(true)) wakeRetry();
-        // A system sleep cleared pagingState (IOGraphics' system work, with kIOFBNotifyWillSleep to every client).
-        // This override replaces IOFramebuffer::setPowerState, so the family's wake work never runs, and
-        // handleEvent() does nothing off the controller's power thread - so no client ever saw kIOFBNotifyDidWake,
-        // and WindowServer's wake acknowledgement waited for pagingState forever (spindump + iogdiagnose:
-        // PS 0, every client's last event 3 = WillSleep). Do the family's wake work here instead; it delivers
-        // DidPowerOn too. Only after a real system sleep: at start pagingState is still clear too, and the wake work
-        // then sent every client a DidWake at boot.
-        if (!pagingState && fSysSlept) {
-            FBLOG("wake trace: head %u taking family wake path", fHead);
-            fSysSlept = false;
-            familyDidWake();
+        // A system wake owes the family notifications omitted by this PM override. A synchronous
+        // DidWake(true) here holds the graphics gate while AppleHDAHDMI_DPDriver is still restoring codec power
+        // on its own PM callout. Let this callout acknowledge first, and complete the family wake on fGpuWake
+        // once the root domain reports that the devices have woken, RM has resumed and the display is on.
+        if (noteFamilyWake(NVRMFamilyWakeState::DisplayOn)) {
+            FBLOG("wake trace: head %u family wake pending, returning PM ack", fHead);
         } else {
-            FBLOG("wake trace: head %u taking DidPowerOn fallback, system slept %u, paging %u",
-                  fHead, (unsigned)fSysSlept, (unsigned)pagingState);
+            FBLOG("wake trace: head %u taking DidPowerOn fallback, paging %u", fHead, (unsigned)pagingState);
             handleEvent(kIOFBNotifyDidPowerOn);
         }
     } else {
@@ -5724,7 +5734,7 @@ IOReturn NVRMNVDAFramebuffer::setPowerState(unsigned long ordinal, IOService *de
         (void)setHeadPower(false);
     }
     FBLOG("wake trace: head %u setPowerState %lu returning implied ack, system slept %u, paging %u, head slept %u",
-          fHead, (unsigned long)ordinal, (unsigned)fSysSlept, (unsigned)pagingState, (unsigned)fHeadSlept);
+          fHead, (unsigned long)ordinal, (unsigned)fFamilyWake.pending(), (unsigned)pagingState, (unsigned)fHeadSlept);
     return kIOPMAckImplied;
 }
 IOReturn NVRMNVDAFramebuffer::setAttribute(IOSelect attribute, uintptr_t value)
@@ -5754,22 +5764,67 @@ IOReturn NVRMNVDAFramebuffer::setAttribute(IOSelect attribute, uintptr_t value)
     FBLOGV("setAttribute '%s' value %lu -> 0x%x", c, (unsigned long)value, r);
     return r;
 }
-// What IOGraphics does when a framebuffer powers on after system sleep (IOFBController::computeState, then
-// IOFramebuffer::handleEvent(kIOFBNotifyDidWake) in IOGraphics-599): tell the clients (NVAccel's NVDisplayPipe,
-// AppleDisplay, ...) the framebuffer woke, set pagingState and wake WindowServer, which sleeps in _extEntry on
-// fServerConnect until pagingState is set. Under the framebuffer gate, so WindowServer cannot miss the wakeup.
-void NVRMNVDAFramebuffer::familyDidWake()
+// Keep the root-domain callback independent of the graphics and display gates. The system PM
+// workloop must be able to finish notifying the other clients before graphics notifies its own clients.
+IOReturn NVRMNVDAFramebuffer::rootPowerInterest(void *target, void *, UInt32 message, IOService *, void *argument, vm_size_t)
+{
+    NVRMNVDAFramebuffer *me = static_cast<NVRMNVDAFramebuffer *>(target);
+    switch (message) {
+    case kIOMessageCanSystemSleep:
+        break;
+    case kIOMessageSystemWillSleep:
+        me->noteFamilyWake(NVRMFamilyWakeState::RootWillSleep);
+        break;
+    case kIOMessageSystemWillPowerOn:
+        FBLOG("wake trace: head %u root domain begins wake", me->fHead);
+        break;
+    case kIOMessageSystemHasPoweredOn:
+        me->noteFamilyWake(NVRMFamilyWakeState::RootPoweredOn);
+        break;
+    default:
+        return kIOReturnSuccess;
+    }
+    if (argument) static_cast<IOPowerStateChangeNotification *>(argument)->returnValue = 0;
+    return kIOReturnSuccess;
+}
+
+bool NVRMNVDAFramebuffer::noteFamilyWake(NVRMFamilyWakeState::Event event)
+{
+    const unsigned state = fFamilyWake.advance(event);
+    FBLOG("wake trace: head %u family readiness event %u state 0x%x (pending %u, GPU %u, root %u, display %u)",
+          fHead, (unsigned)event, state, (unsigned)NVRMFamilyWakeState::hasPending(state),
+          (unsigned)!!(state & NVRMFamilyWakeState::kGpuReady), (unsigned)!!(state & NVRMFamilyWakeState::kRootReady),
+          (unsigned)!!(state & NVRMFamilyWakeState::kDisplayOn));
+    if (NVRMFamilyWakeState::isReady(state)) scheduleCall(fGpuWake, 0);
+    return NVRMFamilyWakeState::hasPending(state);
+}
+
+// Serialize lazy creation with DDC, which uses this same framebuffer workloop. Neither the root
+// callback nor the display gate is held when running the family notification action.
+bool NVRMNVDAFramebuffer::ensureWakeGate()
 {
     IOWorkLoop *wl = getWorkLoop();
-    if (!fWakeGate && wl) {   // a command gate on the framebuffer's own IOGraphics workloop (the one WindowServer sleeps on)
-        FBLOG("wake trace: head %u creating family wake gate", fHead);
-        fWakeGate = IOCommandGate::commandGate(this);
-        if (fWakeGate && wl->addEventSource(fWakeGate) != kIOReturnSuccess) OSSafeReleaseNULL(fWakeGate);
-    }
-    if (!fWakeGate) {
+    if (!wl) return false;
+    return wl->runAction([](OSObject *target, void *loop, void *, void *, void *) -> IOReturn {
+        NVRMNVDAFramebuffer *me = static_cast<NVRMNVDAFramebuffer *>(target);
+        if (!me->fWakeGate) {
+            FBLOG("wake trace: head %u creating family wake gate", me->fHead);
+            me->fWakeGate = IOCommandGate::commandGate(me);
+            if (me->fWakeGate && static_cast<IOWorkLoop *>(loop)->addEventSource(me->fWakeGate) != kIOReturnSuccess)
+                OSSafeReleaseNULL(me->fWakeGate);
+        }
+        return me->fWakeGate ? kIOReturnSuccess : kIOReturnNotReady;
+    }, this, wl) == kIOReturnSuccess;
+}
+
+void NVRMNVDAFramebuffer::familyDidWake()
+{
+    if (!fFamilyWake.ready() || OSAddAtomic(0, &fStopping)) return;
+    if (!ensureWakeGate()) {
         FBLOG("system wake: no command gate on the framebuffer workloop - WindowServer stays waiting for paging");
         return;
     }
+    IOWorkLoop *wl = getWorkLoop();
     FBLOG("wake trace: head %u submitting family wake gate, tid %llu, workloop thread %u",
           fHead, (unsigned long long)thread_tid(current_thread()), (unsigned)(wl && wl->onThread()));
     IOReturn r = fWakeGate->runAction(OSMemberFunctionCast(IOCommandGate::Action, this, &NVRMNVDAFramebuffer::familyDidWakeGated));
@@ -5792,6 +5847,17 @@ IOReturn NVRMNVDAFramebuffer::familyDidWakeGated(void *, void *, void *, void *)
     // IOGraphicsAccelerator2 counts WillSleep(false) as a mode change in progress, and a sleep that starts from a dark
     // wake sends another one without a DidWake in between: after four maintenance dark wakes one DidWake(false) left
     // the count at 4 and the accelerator off. Send as many DidWake(false) as WillSleep(false) arrived.
+    // A later sleep or display-off may have invalidated the work while the call was waiting for this gate.
+    if (OSAddAtomic(0, &fStopping) || !fFamilyWake.claim()) return kIOReturnNotReady;
+    if (pagingState && !fWillSleepOff) {
+        FBLOG("wake trace: head %u family wake already completed", fHead);
+        return kIOReturnSuccess;
+    }
+    // Tahoe's native handleEvent(DidWake, true) opens paging and signals fServerConnect before
+    // delivering DidWake(true). Keep that sequence under the same controller gate.
+    pagingState = true;
+    fWakeGate->commandWakeup(&fServerConnect, false);
+    FBLOG("wake trace: head %u paging released and WindowServer signalled before DidWake", fHead);
     const SInt32 owed = fWillSleepOff;
     FBLOG("wake trace: head %u DidWake(true) entry, tid %llu, owed %d, paging %u",
           fHead, (unsigned long long)thread_tid(current_thread()), (int)owed, (unsigned)pagingState);
@@ -5805,9 +5871,7 @@ IOReturn NVRMNVDAFramebuffer::familyDidWakeGated(void *, void *, void *, void *)
     }
     FBLOG("wake trace: head %u last DidWake(false) returned 0x%x, sending DidPowerOn", fHead, r2);
     IOReturn r3 = deliverFramebufferNotification(kIOFBNotifyDidPowerOn, (void *)false);
-    FBLOG("wake trace: head %u DidPowerOn returned 0x%x, setting paging and waking WindowServer", fHead, r3);
-    pagingState = true;
-    fWakeGate->commandWakeup(&fServerConnect, false);   // IOGraphicsWorkLoop::wakeupGate, as handleEvent(DidWake) does
+    FBLOG("wake trace: head %u DidPowerOn returned 0x%x", fHead, r3);
     FBLOG("system wake: clients told DidWake true and %d x false (0x%x/0x%x) for %d sleep(s), DidPowerOn (0x%x), "
           "paging on, WindowServer woken", owed > 1 ? (int)owed : 1, r1, r2, (int)owed, r3);
     fWillSleepOff = 0;
@@ -5831,14 +5895,18 @@ void NVRMNVDAFramebuffer::gpuWakeFire(thread_call_param_t p0, thread_call_param_
     NVRMNVDAFramebuffer *me = (NVRMNVDAFramebuffer *)p0;
     NVRMCallReference callReference(me);
     if (OSAddAtomic(0, &me->fStopping)) return;
-    NVRMDisplayGate gate; if (!gate.valid()) return;
-    if (!me->fHeadSlept || !me->fPowerOn || !me->fModeSet || !me->fSurf) {
-        FBLOG("GPU back: head %u left as is (slept %u, power %u)", me->fHead, (unsigned)me->fHeadSlept, (unsigned)me->fPowerOn);
-        return;
+    {
+        NVRMDisplayGate gate; if (!gate.valid()) return;
+        if (!me->fHeadSlept || !me->fPowerOn || !me->fModeSet || !me->fSurf) {
+            FBLOG("GPU back: head %u left as is (slept %u, power %u)", me->fHead, (unsigned)me->fHeadSlept, (unsigned)me->fPowerOn);
+        } else {
+            const bool ok = me->setHeadPower(true);   // preserve the existing bounded retry on a refused commit
+            FBLOG("GPU back: head %u re-lit -> %s", me->fHead, ok ? "ok" : "FAILED");
+            if (!ok) me->wakeRetry();
+        }
     }
-    const bool ok = me->setHeadPower(true);   // a rejected wake is retried by wakeRetry, then on the next power request
-    FBLOG("GPU back: head %u re-lit -> %s", me->fHead, ok ? "ok" : "FAILED");
-    if (!ok) me->wakeRetry();
+    // Never hold the display lock across the synchronous IOGraphics client notification chain.
+    if (me->fFamilyWake.ready()) me->familyDidWake();
 }
 // A refused wake commit is tried again 250, 500, 1000, 2000, 2000 ... ms later, at most 8 times per sleep, through the same
 // path as the GPU-back callback (it only acts while the head is still marked asleep and the display is powered).
@@ -5918,12 +5986,7 @@ IOReturn NVRMNVDAFramebuffer::ddcPowerGated(void *on, void *, void *, void *)
 void NVRMNVDAFramebuffer::ddcSetPowered(bool on)
 {
     if (!fDdcOn) return;
-    IOWorkLoop *wl = getWorkLoop();
-    if (!fWakeGate && wl) {
-        fWakeGate = IOCommandGate::commandGate(this);
-        if (fWakeGate && wl->addEventSource(fWakeGate) != kIOReturnSuccess) OSSafeReleaseNULL(fWakeGate);
-    }
-    if (fWakeGate) fWakeGate->runAction(OSMemberFunctionCast(IOCommandGate::Action, this, &NVRMNVDAFramebuffer::ddcPowerGated),
+    if (ensureWakeGate()) fWakeGate->runAction(OSMemberFunctionCast(IOCommandGate::Action, this, &NVRMNVDAFramebuffer::ddcPowerGated),
                                         on ? (void *)1 : (void *)0);
 }
 IOReturn NVRMNVDAFramebuffer::ddcTransfer(unsigned op, unsigned addr7, unsigned char *data, unsigned len)
