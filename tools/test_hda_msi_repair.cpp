@@ -3,6 +3,16 @@
 
 int main()
 {
+    // Four-head wake arrived in D0 with memory decode but BME disabled.
+    assert(nvrmMsiConfigReadable(0x0402, 0x0008, false));
+    assert(!nvrmMsiConfigReadable(0x0402, 0x0008, true));
+    assert(nvrmMsiConfigReadable(0x0406, 0x0008, true));
+    assert(nvrmMsiConfigReadable(0x0406, 0x0008, false));
+    assert(!nvrmMsiConfigReadable(0x0404, 0x0008, false));
+    assert(!nvrmMsiConfigReadable(0x0402, 0x000b, false));
+    assert(!nvrmMsiConfigReadable(0xffff, 0x0008, false));
+    assert(!nvrmMsiConfigReadable(0x0402, 0xffff, false));
+
     const NvrmHdaMsiRoute saved = {0x22e910de, 0x68, 0x381, 0xfee00000, 0, 0x4086, 0, true};
     NvrmHdaMsiRoute current = saved;
     current.address = 0xfee60000;

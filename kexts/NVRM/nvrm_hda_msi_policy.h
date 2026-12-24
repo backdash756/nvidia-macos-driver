@@ -7,6 +7,15 @@ struct NvrmHdaMsiRoute {
     bool valid;
 };
 
+// The awake snapshot is an operational DMA baseline. A PCI configuration
+// restore, however, must also work before the native driver enables DMA.
+// Memory decode, D0 and a readable command register remain required.
+static inline bool nvrmMsiConfigReadable(unsigned command, unsigned pmcsr, bool requireBusMaster)
+{
+    return command != 0xffffu && (pmcsr & 3u) == 0 &&
+        (command & 2u) && (!requireBusMaster || (command & 4u));
+}
+
 static inline unsigned nvrmMsiDestination(const NvrmHdaMsiRoute &route)
 {
     return (route.address >> 12) & 0xffu;

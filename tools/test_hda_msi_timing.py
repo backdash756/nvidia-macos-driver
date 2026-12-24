@@ -17,4 +17,7 @@ assert repair.count("fHdaMsiSaved = {};") == 1
 assert "if (finalAttempt) fHdaMsiSaved = {};" in repair
 assert repair.count("nvrmMsiRepairAllowed(") == 2  # initial and immediate pre-write checks
 assert repair.index("nvrmMsiRepairAllowed(saved, now") < repair.index("hda->configWrite32(msi + 16")
+assert repair.count("nvrmReadHdaMsi(hda, false)") == 2
+assert "configWrite16(kIOPCIConfigCommand" not in repair and "configWrite16(0x04" not in repair
+assert "nvrmReadHdaMsi(hda, true)" in source
 print("PASS: early repair after PCI restore, late recheck before FB notification, snapshot retained until final check")
