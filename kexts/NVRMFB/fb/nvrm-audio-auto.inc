@@ -65,6 +65,18 @@ void NVRMNVDAFramebuffer::traceHdaController(const char *phase, unsigned token)
     const unsigned pmcsr = pm ? hda->configRead16(pm + 4) : 0xffff;
     const unsigned msiCtl = msi ? hda->configRead16(msi + 2) : 0xffff;
     FBLOG("HDA trace %s PCI: CMD=%04x PMCSR=%04x MSICTL=%04x", phase, command, pmcsr, msiCtl);
+    // Enable alone does not establish a usable MSI route. Read the message and,
+    // where supported, vector mask and pending bits. Never replay the message.
+    if (msi >= 0x40 && msi <= 0xe8 && !(msi & 3) && msiCtl != 0xffff) {
+        const auto layout = nvrmMsiLayout(msiCtl);
+        const UInt32 addressLow = hda->configRead32(msi + 4);
+        const UInt32 addressHigh = layout.wide ? hda->configRead32(msi + 8) : 0;
+        const unsigned message = hda->configRead16(static_cast<UInt8>(msi + layout.data));
+        const UInt32 mask = layout.maskable ? hda->configRead32(static_cast<UInt8>(msi + layout.mask)) : 0;
+        const UInt32 pending = layout.maskable ? hda->configRead32(static_cast<UInt8>(msi + layout.pending)) : 0;
+        FBLOG("HDA trace %s MSI: ADDR=%08x:%08x DATA=%04x maskable=%u MASK=%08x PENDING=%08x",
+              phase, addressHigh, addressLow, message, (unsigned)layout.maskable, mask, pending);
+    }
     // Never force D0 or enable decode. Skip an unavailable, disabled or unassigned BAR.
     const UInt32 raw = hda->configRead32(kIOPCIConfigBaseAddress0);
     if (!nvrmHdaReadable(command, pmcsr) || raw == 0xffffffffu || (raw & 1u)) return;

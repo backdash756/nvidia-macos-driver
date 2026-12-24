@@ -32,6 +32,12 @@ int main() {
     assert(!nvrmHdaReadable(0x0406,0x000b));
     assert(!nvrmHdaReadable(0x0406,0xffff));
     assert(!nvrmHdaReadable(0xffff,0x0008));
+    auto m64=nvrmMsiLayout(0x0381);
+    assert(m64.wide && m64.maskable && m64.data==0xc && m64.mask==0x10 && m64.pending==0x14);
+    auto m32=nvrmMsiLayout(0x0101);
+    assert(!m32.wide && m32.maskable && m32.data==8 && m32.mask==0xc && m32.pending==0x10);
+    auto unmasked=nvrmMsiLayout(1);
+    assert(!unmasked.maskable);
     Reader r;
     auto s=nvrmReadHdaSnapshot(r);
     const std::vector<std::pair<unsigned,unsigned>> expected={
