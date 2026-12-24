@@ -17,6 +17,7 @@
 #include "nvrm_aspm.h"
 #include "nvrm_work_mark.h"
 #include "nvrm_root_owner.h"
+#include "nvrm_hda_msi_policy.h"
 
 extern "C" void nv_xnu_power_refresh(void);   // nv_xnu_power.cpp
 #include <IOKit/IOService.h>
@@ -205,6 +206,9 @@ private:
         UInt32 bar[6]; UInt16 cmd;
         IOPCIDevice *rp; UInt32 rpWin[6]; UInt16 rpCmd;   // root port 0x18..0x2c and command
     } fPciSave = {};
+    NvrmHdaMsiRoute fHdaMsiSaved = {};
+    void saveHdaMsi();
+    void repairHdaMsi();
     void gpuSuspend();
     void gpuResume();
     void rtd3Arm();   // opt-in D3cold (nvrtd3=1): kexts/NVRM/nv_rtd3.cpp
@@ -2336,6 +2340,139 @@ IOReturn NVRM::setPowerState(unsigned long ordinal, IOService *device)
     return kIOPMAckImplied;
 }
 
+// Find only the audio function of this GPU's physical PCI device.
+static IOPCIDevice *nvrmHdaSibling(IOPCIDevice *gpu)
+{
+    IORegistryEntry *parent = gpu->getParentEntry(gIOServicePlane);
+    OSIterator *it = parent ? parent->getChildIterator(gIOServicePlane) : nullptr;
+    IOPCIDevice *hda = nullptr;
+    if (it) {
+        while (OSObject *object = it->getNextObject()) {
+            auto pci = OSDynamicCast(IOPCIDevice, object);
+            if (!pci || pci->getBusNumber() != gpu->getBusNumber() ||
+                pci->getDeviceNumber() != gpu->getDeviceNumber() ||
+                pci->getFunctionNumber() != 1 || pci->configRead16(0) != 0x10de ||
+                (pci->configRead32(kIOPCIConfigClassCode) >> 8) != 0x040300) continue;
+            hda = pci;
+            hda->retain();
+            break;
+        }
+        it->release();
+    }
+    return hda;
+}
+
+static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda)
+{
+    NvrmHdaMsiRoute route = {};
+    UInt8 pm = 0, msi = 0;
+    hda->findPCICapability(kIOPCIPowerManagementCapability, &pm);
+    hda->findPCICapability(kIOPCIMSICapability, &msi);
+    if (!pm || msi < 0x40 || msi > 0xe8 || (msi & 3) ||
+        (hda->configRead16(pm + 4) & 3u) ||
+        (hda->configRead16(kIOPCIConfigCommand) & 6u) != 6u) return route;
+    route.identity = hda->configRead32(0);
+    route.capability = msi;
+    route.control = hda->configRead16(msi + 2);
+    if ((route.control & 0x1f0u) != 0x180u) return route;
+    route.address = hda->configRead32(msi + 4);
+    route.high = hda->configRead32(msi + 8);
+    route.data = hda->configRead16(msi + 12);
+    route.mask = hda->configRead32(msi + 16);
+    route.valid = true;
+    return route;
+}
+
+// Use the actual processor LAPIC IDs, not logical CPU indices or an assumed
+// contiguous physical topology. Reject incomplete or duplicate CPU entries.
+static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, bool &newPresent)
+{
+    oldPresent = newPresent = false;
+    IORegistryEntry *cpus = IORegistryEntry::fromPath("/cpus", gIODTPlane);
+    if (!cpus) return false;
+    OSIterator *it = cpus->getChildIterator(gIODTPlane);
+    cpus->release();
+    if (!it) return false;
+    bool valid = true;
+    unsigned count = 0;
+    uint64_t logical = 0, apic[4] = {};
+    while (OSObject *object = it->getNextObject()) {
+        auto cpu = OSDynamicCast(IORegistryEntry, object);
+        auto id = cpu ? OSDynamicCast(OSNumber, cpu->getProperty("processor-lapic")) : nullptr;
+        auto number = cpu ? OSDynamicCast(OSNumber, cpu->getProperty("processor-number")) : nullptr;
+        if (!id || !number || id->unsigned64BitValue() >= 256 || number->unsigned64BitValue() >= 64) {
+            valid = false; break;
+        }
+        unsigned a = id->unsigned32BitValue(), n = number->unsigned32BitValue();
+        uint64_t bit = 1ull << (a % 64), cpuBit = 1ull << n;
+        if ((apic[a / 64] & bit) || (logical & cpuBit)) { valid = false; break; }
+        apic[a / 64] |= bit;
+        logical |= cpuBit;
+        count++;
+        oldPresent |= a == saved;
+        newPresent |= a == current;
+    }
+    it->release();
+    return valid && count && logical == (~0ull >> (64 - count));
+}
+
+void NVRM::saveHdaMsi()
+{
+    fHdaMsiSaved = {};
+    if (IOPCIDevice *hda = nvrmHdaSibling(fPCI)) {
+        auto route = nvrmReadHdaMsi(hda);
+        hda->release();
+        bool present = false, unused = false;
+        if (nvrmMsiDirect(route) &&
+            nvrmHdaMsiCpus(nvrmMsiDestination(route), 0, present, unused) && present) {
+            fHdaMsiSaved = route;
+            LOG("HDA MSI sleep: saved direct address %08x data %04x control %04x", route.address, route.data, route.control);
+        }
+    }
+    if (!fHdaMsiSaved.valid) LOG("HDA MSI sleep: no verified route to save");
+}
+
+void NVRM::repairHdaMsi()
+{
+    const auto saved = fHdaMsiSaved;
+    fHdaMsiSaved = {};
+    if (!saved.valid) return;
+    IOPCIDevice *hda = nvrmHdaSibling(fPCI);
+    if (!hda) return;
+    const auto current = nvrmReadHdaMsi(hda);
+    bool oldPresent = false, newPresent = false;
+    bool verified = nvrmHdaMsiCpus(nvrmMsiDestination(saved), nvrmMsiDestination(current),
+                                   oldPresent, newPresent);
+    if (verified && nvrmMsiRepairAllowed(saved, current, oldPresent, newPresent)) {
+        // Reconfirm the snapshot before masking the single native vector.
+        // Leave MSI enabled and preserve pending events, vector and data.
+        auto now = nvrmReadHdaMsi(hda);
+        unsigned msi = current.capability;
+        if (now.address == current.address && now.control == current.control &&
+            nvrmMsiRepairAllowed(saved, now, oldPresent, newPresent)) {
+            hda->configWrite32(msi + 16, current.mask | 1u);
+            if (hda->configRead32(msi + 16) == (current.mask | 1u) &&
+                hda->configRead32(msi + 4) == current.address &&
+                hda->configRead16(msi + 2) == current.control &&
+                hda->configRead16(msi + 12) == current.data) {
+                hda->configWrite32(msi + 4, saved.address);
+                if (hda->configRead32(msi + 4) != saved.address)
+                    hda->configWrite32(msi + 4, current.address);
+            }
+            hda->configWrite32(msi + 16, current.mask);
+            LOG("HDA MSI wake: invalid destination %u -> %u, address readback %08x data %04x control %04x mask %08x",
+                nvrmMsiDestination(current), nvrmMsiDestination(saved),
+                hda->configRead32(msi + 4), hda->configRead16(msi + 12),
+                hda->configRead16(msi + 2), hda->configRead32(msi + 16));
+        }
+    } else {
+        LOG("HDA MSI wake: repair skipped (address %08x -> %08x data %04x -> %04x topology %u old %u new %u)",
+            saved.address, current.address, saved.data, current.data,
+            (unsigned)verified, (unsigned)oldPresent, (unsigned)newPresent);
+    }
+    hda->release();
+}
+
 // Linux order (nvidia_suspend): NVKMS first, while the GPU still serves the core channel, then RM standby. RM saves
 // what it must keep from VRAM to system memory and unloads GSP-RM; the GPU then loses power with the slot.
 void NVRM::gpuSuspend()
@@ -2346,6 +2483,7 @@ void NVRM::gpuSuspend()
     OSCompareAndSwap(kGpuPmRunning, kGpuPmSuspended, &fGpuPm);
     setProperty("nvrm-pm", "suspended");
     LOG("sleep #%u: suspending the GPU (NVKMS, then RM standby)", fPmCycles);
+    saveHdaMsi();
     notifyFramebuffers(0);
     // NVKMS first: once it is suspended no thread is inside it, so none can hold gKmsLock while it waits at the RM
     // gate (closing the gate first deadlocked against an NVKMS ioctl calling into RM).
@@ -2386,6 +2524,7 @@ void NVRM::gpuResume()
     LOG("wake #%u: rm_power_management(RESUME) -> 0x%x, user channels restarted -> 0x%x, %llu ms - %s", fPmCycles,
         (unsigned)st, (unsigned)cst, ns / 1000000ULL,
         ok ? "GPU running, telling the framebuffers" : "GPU LOST: NVKMS refuses all display work until a restart");
+    if (ok) repairHdaMsi();
     notifyFramebuffers(ok ? 1 : 2);
 }
 
