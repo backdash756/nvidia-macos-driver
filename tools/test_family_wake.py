@@ -40,7 +40,7 @@ struct NVRMNVDAFramebuffer {
     } gate{*this};
     Gate *fWakeGate=&gate;
     IOReturn deliverFramebufferNotification(int event, void *info) {
-        assert(pagingState && signalled);
+        assert(pagingState && signalled && fFamilyWake.audioBlocked());
         if (event==kIOFBNotifyDidWake) {
             calls.push_back(info ? 2 : 3);
             if (!info && fWillSleepOff) --fWillSleepOff;
@@ -64,24 +64,29 @@ int main() {
         w.advance(Wake::DisplayOff);
         w.advance(Wake::DisplayOn);
         w.advance(Wake::RootPoweredOn);
-        assert(!w.ready() && !w.claim());
+        assert(!w.ready() && !w.claim() && !w.audioBlocked());
         w.advance(Wake::RootWillSleep);
+        assert(w.audioBlocked());
         w.advance(Wake::DisplayOff);
         w.advance(Wake::GpuStandby);
         for (int i=0;i<3;i++) {
             w.advance(events[i]);
             assert(w.ready()==(i==2));
+            assert(w.audioBlocked());
         }
         assert(w.claim() && !w.claim() && !w.pending());
+        assert(w.audioBlocked());
+        w.complete();
+        assert(!w.audioBlocked());
     } while (std::next_permutation(events.begin(),events.end()));
     // A dark wake can return to sleep before the display or the root completion arrives.
     Wake w;
     w.advance(Wake::GpuStandby);
     w.advance(Wake::DisplayOff);
     w.advance(Wake::GpuResumed);
-    assert(!w.ready() && w.pending());
+    assert(!w.ready() && w.pending() && w.audioBlocked());
     w.advance(Wake::RootPoweredOn);
-    assert(!w.ready());
+    assert(!w.ready() && w.audioBlocked());
     w.advance(Wake::RootWillSleep);
     w.advance(Wake::GpuStandby);
     w.advance(Wake::DisplayOn);
@@ -97,7 +102,14 @@ int main() {
     std::thread a([&]{ claimed+=w.claim(); });
     std::thread b([&]{ claimed+=w.claim(); });
     a.join(); b.join();
-    assert(claimed==1);
+    assert(claimed==1 && w.audioBlocked());
+    // A next sleep must not be unblocked by completion of an earlier wake.
+    w.advance(Wake::RootWillSleep);
+    w.complete();
+    assert(w.audioBlocked());
+    // A sleep cancelled before standby permits the ordinary audio probe again.
+    w.advance(Wake::RootPoweredOn);
+    assert(!w.audioBlocked());
     // The production action uses the native order and balances all accumulated WillSleep(false).
     NVRMNVDAFramebuffer f;
     f.fWillSleepOff=3;
@@ -114,13 +126,15 @@ int main() {
     assert(f.finish()==kIOReturnSuccess);
     assert((f.calls==std::vector<int>{1,2,3,3,3,4}));
     assert(f.fWillSleepOff==0 && !f.fFamilyWake.pending());
+    assert(!f.fFamilyWake.audioBlocked());
     assert(f.finish()==kIOReturnNotReady && f.calls.size()==6);
     // A wake the native family has already completed must not be delivered again.
     f.fFamilyWake.advance(Wake::GpuStandby);
     f.fFamilyWake.advance(Wake::GpuResumed);
     f.fFamilyWake.advance(Wake::RootPoweredOn);
     assert(f.finish()==kIOReturnSuccess && f.calls.size()==6);
-    puts("PASS: readiness orders, dark wake, lost GPU, concurrent claims, stopped/stale action, native paging and notification order");
+    assert(!f.fFamilyWake.audioBlocked());
+    puts("PASS: readiness orders, dark wake, lost GPU, concurrent claims, stopped/stale action, native paging/notification order, audio blocked until completion");
 }
 '''
 with tempfile.TemporaryDirectory() as d:

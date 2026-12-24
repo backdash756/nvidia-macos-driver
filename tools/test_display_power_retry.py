@@ -66,7 +66,10 @@ struct NVRMNVDAFramebuffer {
         return NVRMFamilyWakeState::hasPending(state);
     }
     void finishFamilyWake() {
-        if (fFamilyWake.claim()) { familyWakes++; notifications++; pagingState=true; }
+        if (fFamilyWake.claim()) {
+            familyWakes++; notifications++; pagingState=true;
+            fFamilyWake.complete();
+        }
     }
     bool setHeadPower(bool awake);
     IOReturn setPowerState(unsigned long ordinal,IOService *device);
@@ -115,14 +118,16 @@ int main() {
     f.setPowerState(0,nullptr); f.gpuReady=true; f.pagingState=false;
     f.noteFamilyWake(NVRMFamilyWakeState::GpuStandby);
     f.noteFamilyWake(NVRMFamilyWakeState::GpuResumed);
-    notes=f.notifications; f.setPowerState(1,nullptr);
+    notes=f.notifications; unsigned audioBeforeWake=f.audioPublishes; f.setPowerState(1,nullptr);
     assert(!f.fHeadSlept && f.wakes==wakes+1 && !f.familyWakes && f.fFamilyWake.pending() && !f.pagingState);
     assert(f.notifications==notes && !f.fFamilyWake.ready());
+    assert(f.audioPublishes==audioBeforeWake && f.fFamilyWake.audioBlocked());
     f.finishFamilyWake(); assert(!f.familyWakes);
     f.noteFamilyWake(NVRMFamilyWakeState::RootPoweredOn);
     assert(f.familyWakes==0 && f.fFamilyWake.ready() && lastMs==0);
     f.finishFamilyWake();
     assert(f.familyWakes==1 && !f.fFamilyWake.pending() && f.pagingState);
+    assert(!f.fFamilyWake.audioBlocked());
     assert(f.notifications==notes+1);
     f.setPowerState(1,nullptr); assert(f.familyWakes==1 && f.notifications==notes+2);
     // DDC/CI is told about every power transition, awake or asleep, so a sleeping monitor is not sent commands
