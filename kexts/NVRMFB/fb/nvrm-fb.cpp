@@ -18,6 +18,7 @@
 #include <sys/fcntl.h>
 #include <sys/stat.h>
 #include <sys/kauth.h>
+#include <kern/thread.h>
 #include <kern/thread_call.h>
 #include <mach/mach_time.h>
 #include <IOKit/IODeviceMemory.h>
@@ -5769,7 +5770,8 @@ void NVRMNVDAFramebuffer::familyDidWake()
         FBLOG("system wake: no command gate on the framebuffer workloop - WindowServer stays waiting for paging");
         return;
     }
-    FBLOG("wake trace: head %u submitting family wake gate", fHead);
+    FBLOG("wake trace: head %u submitting family wake gate, tid %llu, workloop thread %u",
+          fHead, (unsigned long long)thread_tid(current_thread()), (unsigned)(wl && wl->onThread()));
     IOReturn r = fWakeGate->runAction(OSMemberFunctionCast(IOCommandGate::Action, this, &NVRMNVDAFramebuffer::familyDidWakeGated));
     FBLOG("system wake: head %u family wake work -> 0x%x", fHead, r);
 }
@@ -5791,7 +5793,8 @@ IOReturn NVRMNVDAFramebuffer::familyDidWakeGated(void *, void *, void *, void *)
     // wake sends another one without a DidWake in between: after four maintenance dark wakes one DidWake(false) left
     // the count at 4 and the accelerator off. Send as many DidWake(false) as WillSleep(false) arrived.
     const SInt32 owed = fWillSleepOff;
-    FBLOG("wake trace: head %u family wake gate entered, sending DidWake(true), owed %d", fHead, (int)owed);
+    FBLOG("wake trace: head %u DidWake(true) entry, tid %llu, owed %d, paging %u",
+          fHead, (unsigned long long)thread_tid(current_thread()), (int)owed, (unsigned)pagingState);
     IOReturn r1 = deliverFramebufferNotification(kIOFBNotifyDidWake, (void *)true);
     FBLOG("wake trace: head %u DidWake(true) returned 0x%x, sending DidWake(false) #1", fHead, r1);
     IOReturn r2 = deliverFramebufferNotification(kIOFBNotifyDidWake, (void *)false);
