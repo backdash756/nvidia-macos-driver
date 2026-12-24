@@ -128,6 +128,7 @@ void NVRMNVDAFramebuffer::hdaTraceFire(thread_call_param_t p0, thread_call_param
     const unsigned phase = token & 7u;
     if (!phase || OSAddAtomic(0, &me->fStopping)) return;
     if (phase == 1 ? !me->fFamilyWake.audioBlocked() : me->fFamilyWake.gpuReady()) {
+        if (phase == 1) me->snapshotHdaMsi(false);
         const char *label = phase == 1 ? "baseline" : phase == 2 ? "resume" : phase == 3 ? "wake+10s" : "wake+12s";
         // Separate worker, outside the framebuffer and display gates.
         me->traceHdaController(label, token);
@@ -139,6 +140,18 @@ void NVRMNVDAFramebuffer::hdaTraceFire(thread_call_param_t p0, thread_call_param
         clock_interval_to_deadline(phase == 2 ? 10 : 2, kSecondScale, &deadline);
         me->scheduleCall(me->fHdaTraceCall, deadline);
     }
+}
+
+// Reuse the normal active-HDA baseline and the early system sleep notification.
+// The NVRM provider snapshots PCI config only; no graphics or display gate.
+void NVRMNVDAFramebuffer::snapshotHdaMsi(bool willSleep)
+{
+    if (!fHdaTraceCall || OSAddAtomic(0, &fStopping)) return;
+    IOService *rm = getProvider();
+    while (rm && strcmp(rm->getMetaClass()->getClassName(), "NVRM") != 0) rm = rm->getProvider();
+    const OSSymbol *fn = OSSymbol::withCString("NVRMHdaMsiSnapshot");
+    if (rm && fn) rm->callPlatformFunction(fn, false, (void *)(uintptr_t)willSleep, nullptr, nullptr, nullptr);
+    OSSafeReleaseNULL(fn);
 }
 
 static bool audioCodecValid(OSData *data)

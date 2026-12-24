@@ -207,7 +207,8 @@ private:
         IOPCIDevice *rp; UInt32 rpWin[6]; UInt16 rpCmd;   // root port 0x18..0x2c and command
     } fPciSave = {};
     NvrmHdaMsiRoute fHdaMsiSaved = {};
-    void saveHdaMsi();
+    IOLock *fHdaMsiLock = nullptr;
+    void saveHdaMsi(const char *phase);
     void repairHdaMsi();
     void gpuSuspend();
     void gpuResume();
@@ -821,6 +822,7 @@ bool NVRM::startGPU(IOService *provider)
     if (!fPCI) return false;
     // An unavailable telemetry lock disables this optional interface, not the GPU.
     fUtilizationLock = IOLockAlloc();
+    fHdaMsiLock = IOLockAlloc();
     gNVRMTab.add(this, nvrmMultiGpu(), provider->getProperty("nullmoth-auto-primary") == kOSBooleanTrue);
     nv_xnu_log_init();
     // The kernel mapping table is serialised, so its lock has to exist before RM maps anything.
@@ -2324,6 +2326,7 @@ void NVRM::publishBarFacts()
 void NVRM::free()
 {
     if (fUtilizationLock) { IOLockFree(fUtilizationLock); fUtilizationLock = nullptr; }
+    if (fHdaMsiLock) { IOLockFree(fHdaMsiLock); fHdaMsiLock = nullptr; }
     super::free();
 }
 
@@ -2368,9 +2371,13 @@ static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda)
     UInt8 pm = 0, msi = 0;
     hda->findPCICapability(kIOPCIPowerManagementCapability, &pm);
     hda->findPCICapability(kIOPCIMSICapability, &msi);
+    const unsigned command = hda->configRead16(kIOPCIConfigCommand);
+    const unsigned pmcsr = pm ? hda->configRead16(pm + 4) : 0xffff;
     if (!pm || msi < 0x40 || msi > 0xe8 || (msi & 3) ||
-        (hda->configRead16(pm + 4) & 3u) ||
-        (hda->configRead16(kIOPCIConfigCommand) & 6u) != 6u) return route;
+        (pmcsr & 3u) || (command & 6u) != 6u) {
+        LOG("HDA MSI read rejected: PM cap=%02x PMCSR=%04x MSI cap=%02x CMD=%04x", pm, pmcsr, msi, command);
+        return route;
+    }
     route.identity = hda->configRead32(0);
     route.capability = msi;
     route.control = hda->configRead16(msi + 2);
@@ -2389,7 +2396,7 @@ static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, b
 {
     oldPresent = newPresent = false;
     IORegistryEntry *cpus = IORegistryEntry::fromPath("/cpus", gIODTPlane);
-    if (!cpus) return false;
+    if (!cpus) { LOG("HDA MSI topology: /cpus unavailable"); return false; }
     OSIterator *it = cpus->getChildIterator(gIODTPlane);
     cpus->release();
     if (!it) return false;
@@ -2413,30 +2420,39 @@ static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, b
         newPresent |= a == current;
     }
     it->release();
-    return valid && count && logical == (~0ull >> (64 - count));
+    const bool complete = valid && count && logical == (~0ull >> (64 - count));
+    if (!complete) LOG("HDA MSI topology: incomplete CPU table (%u valid entries)", count);
+    return complete;
 }
 
-void NVRM::saveHdaMsi()
+void NVRM::saveHdaMsi(const char *phase)
 {
-    fHdaMsiSaved = {};
-    if (IOPCIDevice *hda = nvrmHdaSibling(fPCI)) {
-        auto route = nvrmReadHdaMsi(hda);
-        hda->release();
-        bool present = false, unused = false;
-        if (nvrmMsiDirect(route) &&
-            nvrmHdaMsiCpus(nvrmMsiDestination(route), 0, present, unused) && present) {
-            fHdaMsiSaved = route;
-            LOG("HDA MSI sleep: saved direct address %08x data %04x control %04x", route.address, route.data, route.control);
-        }
-    }
-    if (!fHdaMsiSaved.valid) LOG("HDA MSI sleep: no verified route to save");
+    if (!fHdaMsiLock) return;
+    IOPCIDevice *hda = nvrmHdaSibling(fPCI);
+    if (!hda) { LOG("HDA MSI %s: sibling unavailable", phase); return; }
+    auto route = nvrmReadHdaMsi(hda);
+    const unsigned command = hda->configRead16(kIOPCIConfigCommand);
+    hda->release();
+    bool present = false, unused = false;
+    bool direct = nvrmMsiDirect(route);
+    bool topology = direct && nvrmHdaMsiCpus(nvrmMsiDestination(route), 0, present, unused);
+    IOLockLock(fHdaMsiLock);
+    if (direct && topology && present) fHdaMsiSaved = route;
+    const bool retained = fHdaMsiSaved.valid;
+    IOLockUnlock(fHdaMsiLock);
+    LOG("HDA MSI %s: CMD=%04x snapshot addr=%08x data=%04x ctl=%04x valid=%u direct=%u topology=%u destination=%u retained=%u",
+        phase, command, route.address, route.data, route.control, (unsigned)route.valid,
+        (unsigned)direct, (unsigned)topology, (unsigned)present, (unsigned)retained);
 }
 
 void NVRM::repairHdaMsi()
 {
+    if (!fHdaMsiLock) return;
+    IOLockLock(fHdaMsiLock);
     const auto saved = fHdaMsiSaved;
     fHdaMsiSaved = {};
-    if (!saved.valid) return;
+    IOLockUnlock(fHdaMsiLock);
+    if (!saved.valid) { LOG("HDA MSI wake: no verified saved route"); return; }
     IOPCIDevice *hda = nvrmHdaSibling(fPCI);
     if (!hda) return;
     const auto current = nvrmReadHdaMsi(hda);
@@ -2483,7 +2499,7 @@ void NVRM::gpuSuspend()
     OSCompareAndSwap(kGpuPmRunning, kGpuPmSuspended, &fGpuPm);
     setProperty("nvrm-pm", "suspended");
     LOG("sleep #%u: suspending the GPU (NVKMS, then RM standby)", fPmCycles);
-    saveHdaMsi();
+    saveHdaMsi("standby");
     notifyFramebuffers(0);
     // NVKMS first: once it is suspended no thread is inside it, so none can hold gKmsLock while it waits at the RM
     // gate (closing the gate first deadlocked against an NVKMS ioctl calling into RM).
@@ -2807,6 +2823,12 @@ IOReturn NVRM::callPlatformFunction(const OSSymbol *fn, bool wait, void *p1, voi
         if (!p1) return kIOReturnBadArgument;
         NvXnuPmUse pmUse(true);
         return nvrm_dpaux_transfer((struct NVRMDpAuxRequest *)p1) == 0 ? kIOReturnSuccess : kIOReturnIOError;
+    }
+    if (fn && fn->isEqualTo("NVRMHdaMsiSnapshot")) {
+        if (isInactive() || !fAdapter || OSAddAtomic(0, &fGpuPm) != kGpuPmRunning)
+            return kIOReturnNotReady;
+        saveHdaMsi(p1 ? "will-sleep" : "baseline");
+        return kIOReturnSuccess;
     }
     if (fn && fn->isEqualTo("NVRMGpuReady"))         // NVRMFB: may the display engine be touched (not in system sleep)?
         return OSAddAtomic(0, &fGpuPm) == kGpuPmRunning ? kIOReturnSuccess : kIOReturnNotReady;
