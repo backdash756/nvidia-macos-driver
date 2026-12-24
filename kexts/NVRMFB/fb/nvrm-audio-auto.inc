@@ -92,20 +92,37 @@ void NVRMNVDAFramebuffer::audioFire(thread_call_param_t p0, thread_call_param_t)
     {
         NVRMDisplayGate gate;
         if (OSAddAtomic(0, &me->fStopping) || me->fDpyLost) return;
+        if (me->fFamilyWake.audioBlocked()) {
+            FBLOG("wake trace: head %u codec topology probe deferred during system power transition", me->fHead);
+            return;
+        }
         generation = me->fAudioGeneration;
     }
     // HDA may wait for its work loop. Never hold the display gate across this call.
     OSData *data = nullptr;
     auto service = audioTopologyService(me->getProvider());
     if (service) {
+        // Service discovery can take time. Recheck before issuing codec verbs, and again
+        // before consuming the snapshot in case another sleep began while a read was active.
+        if (me->fFamilyWake.audioBlocked() || OSAddAtomic(0, &me->fStopping)) {
+            service->release();
+            return;
+        }
         const OSSymbol *name = OSSymbol::withCString(NMHDA_TOPOLOGY_READ);
-        if (name) { service->callPlatformFunction(name, false, &generation, &data, nullptr, nullptr); name->release(); }
+        if (name) {
+            FBLOG("wake trace: head %u codec topology probe entry, tid %llu", me->fHead,
+                  (unsigned long long)thread_tid(current_thread()));
+            IOReturn result = service->callPlatformFunction(name, false, &generation, &data, nullptr, nullptr);
+            FBLOG("wake trace: head %u codec topology probe returned 0x%x", me->fHead, result);
+            name->release();
+        }
         service->release();
     }
     bool notify = false;
     {
         NVRMDisplayGate gate;
-        if (OSAddAtomic(0, &me->fStopping) || me->fDpyLost || generation != me->fAudioGeneration ||
+        if (OSAddAtomic(0, &me->fStopping) || me->fFamilyWake.audioBlocked() ||
+            me->fDpyLost || generation != me->fAudioGeneration ||
             me->fIndex >= (unsigned)gNDpy) { OSSafeReleaseNULL(data); return; }
         auto &display = gDpy[me->fIndex];
         NvKmsKapiConnectorInfo connector = {};

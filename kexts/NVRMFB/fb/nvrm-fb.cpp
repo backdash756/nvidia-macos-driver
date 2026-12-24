@@ -5688,7 +5688,18 @@ bool NVRMNVDAFramebuffer::setHeadPower(bool awake)
         }
         const bool ok = reflip();
         // A rejected wake must remain retryable on the next power request.
-        if (ok) { fHeadSlept = false; fWakeRetries = 0; publishDisplayAudioProperties(); }
+        if (ok) {
+            fHeadSlept = false;
+            fWakeRetries = 0;
+            // Same display after system standby: retain its established association while AppleHDA
+            // restores codec power. Clearing it and starting a topology probe here competed with
+            // the driver's PM callout for the single outstanding codec command.
+            if (fFamilyWake.audioBlocked()) {
+                FBLOG("wake trace: head %u display audio refresh deferred until family wake completes", fHead);
+            } else {
+                publishDisplayAudioProperties();
+            }
+        }
         FBLOG("display wake: head %u mode and surface committed again -> %s (rc %d)", fHead, ok ? "ok" : "FAILED", fReflipRc);
         return ok;
     }
@@ -5796,6 +5807,10 @@ bool NVRMNVDAFramebuffer::noteFamilyWake(NVRMFamilyWakeState::Event event)
           (unsigned)!!(state & NVRMFamilyWakeState::kGpuReady), (unsigned)!!(state & NVRMFamilyWakeState::kRootReady),
           (unsigned)!!(state & NVRMFamilyWakeState::kDisplayOn));
     if (NVRMFamilyWakeState::isReady(state)) scheduleCall(fGpuWake, 0);
+    // A sleep cancelled before GPU standby also unblocks audio. Requeue a probe if one was
+    // suppressed by WillSleep; do not enter the display or graphics gate from the root callback.
+    if (event == NVRMFamilyWakeState::RootPoweredOn && !NVRMFamilyWakeState::audioBlocked(state))
+        scheduleCall(fAudioCall, 0);
     return NVRMFamilyWakeState::hasPending(state);
 }
 
@@ -5829,6 +5844,10 @@ void NVRMNVDAFramebuffer::familyDidWake()
           fHead, (unsigned long long)thread_tid(current_thread()), (unsigned)(wl && wl->onThread()));
     IOReturn r = fWakeGate->runAction(OSMemberFunctionCast(IOCommandGate::Action, this, &NVRMNVDAFramebuffer::familyDidWakeGated));
     FBLOG("system wake: head %u family wake work -> 0x%x", fHead, r);
+    if (r == kIOReturnSuccess && !fFamilyWake.audioBlocked()) {
+        FBLOG("wake trace: head %u family wake complete, refreshing display audio", fHead);
+        refreshDisplayAudioProperties();
+    }
 }
 IOReturn NVRMNVDAFramebuffer::sleepTap(OSObject *self, void *, IOFramebuffer *, IOIndex event, void *info)
 {
@@ -5851,6 +5870,7 @@ IOReturn NVRMNVDAFramebuffer::familyDidWakeGated(void *, void *, void *, void *)
     if (OSAddAtomic(0, &fStopping) || !fFamilyWake.claim()) return kIOReturnNotReady;
     if (pagingState && !fWillSleepOff) {
         FBLOG("wake trace: head %u family wake already completed", fHead);
+        fFamilyWake.complete();
         return kIOReturnSuccess;
     }
     // Tahoe's native handleEvent(DidWake, true) opens paging and signals fServerConnect before
@@ -5875,6 +5895,7 @@ IOReturn NVRMNVDAFramebuffer::familyDidWakeGated(void *, void *, void *, void *)
     FBLOG("system wake: clients told DidWake true and %d x false (0x%x/0x%x) for %d sleep(s), DidPowerOn (0x%x), "
           "paging on, WindowServer woken", owed > 1 ? (int)owed : 1, r1, r2, (int)owed, r3);
     fWillSleepOff = 0;
+    fFamilyWake.complete();
     return kIOReturnSuccess;
 }
 // NVRM answers "NVRMGpuReady" with NotReady while the GPU is in system sleep or lost. An NVRM without power
