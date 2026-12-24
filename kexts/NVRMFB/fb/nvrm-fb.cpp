@@ -761,6 +761,7 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     thread_call_t fHdaTraceCall = nullptr;
     unsigned fHdaTraceToken = 0;
     void armHdaTrace(unsigned phase, uint64_t deadline = 0);
+    void snapshotHdaMsi(bool willSleep);
     static void hdaTraceFire(thread_call_param_t, thread_call_param_t);
     void traceHdaController(const char *phase, unsigned token);
     IONotifier *fAudioReady = nullptr, *fCodecReady = nullptr;
@@ -5801,6 +5802,7 @@ IOReturn NVRMNVDAFramebuffer::rootPowerInterest(void *target, void *, UInt32 mes
     case kIOMessageSystemWillSleep:
         me->armHdaTrace(0);
         me->noteFamilyWake(NVRMFamilyWakeState::RootWillSleep);
+        me->snapshotHdaMsi(true);
         break;
     case kIOMessageSystemWillPowerOn:
         FBLOG("wake trace: head %u root domain begins wake", me->fHead);
