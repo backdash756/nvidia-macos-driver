@@ -182,6 +182,8 @@ public:
     virtual IOReturn callPlatformFunction(const OSSymbol *fn, bool wait,
                                          void *p1, void *p2, void *p3, void *p4) override;
     virtual IOReturn setPowerState(unsigned long ordinal, IOService *device) override;
+    IOReturn powerStateWillChangeTo(IOPMPowerFlags, unsigned long, IOService *) override;
+    IOReturn powerStateDidChangeTo(IOPMPowerFlags, unsigned long, IOService *) override;
     virtual void systemWillShutdown(IOOptionBits specifier) override;
 private:
     // PCIe link power (ASPM L1) and the BAR facts published for the app (nvrm-aspm, nvrm-bar1-*, nvrm-above-4g)
@@ -208,8 +210,17 @@ private:
     } fPciSave = {};
     NvrmHdaMsiRoute fHdaMsiSaved = {};
     IOLock *fHdaMsiLock = nullptr;
+    IOLock *fHdaInterestLock = nullptr;
+    IOService *fHdaPciInterest = nullptr;
+    IOService *fHdaControllerInterest = nullptr;
+    bool fHdaInterestStopping = false;
+    bool fHdaMsiWakeArmed = false;
+    void registerHdaMsiInterest();
+    void stopHdaMsiInterest();
     void saveHdaMsi(const char *phase);
-    void repairHdaMsi(bool finalAttempt);
+    void finishHdaMsiWake();
+    void repairHdaMsi(const char *phase);
+    void repairHdaMsiLocked(const char *phase);
     void gpuSuspend();
     void gpuResume();
     void rtd3Arm();   // opt-in D3cold (nvrtd3=1): kexts/NVRM/nv_rtd3.cpp
@@ -823,6 +834,7 @@ bool NVRM::startGPU(IOService *provider)
     // An unavailable telemetry lock disables this optional interface, not the GPU.
     fUtilizationLock = IOLockAlloc();
     fHdaMsiLock = IOLockAlloc();
+    fHdaInterestLock = IOLockAlloc();
     gNVRMTab.add(this, nvrmMultiGpu(), provider->getProperty("nullmoth-auto-primary") == kOSBooleanTrue);
     nv_xnu_log_init();
     // The kernel mapping table is serialised, so its lock has to exist before RM maps anything.
@@ -2135,6 +2147,7 @@ void NVRM::interruptOccurred(IOInterruptEventSource *src, int count)
 
 void NVRM::stop(IOService *provider)
 {
+    stopHdaMsiInterest();
     nvrm_power_stop();
     // End the late-arm watcher before the adapter goes: it polls every 100 ms for the flag, but may be inside an arming
     // (about 15 s at most), so the wait is bounded at 20 s and says so if the thread is still there.
@@ -2327,6 +2340,7 @@ void NVRM::free()
 {
     if (fUtilizationLock) { IOLockFree(fUtilizationLock); fUtilizationLock = nullptr; }
     if (fHdaMsiLock) { IOLockFree(fHdaMsiLock); fHdaMsiLock = nullptr; }
+    if (fHdaInterestLock) { IOLockFree(fHdaInterestLock); fHdaInterestLock = nullptr; }
     super::free();
 }
 
@@ -2429,6 +2443,83 @@ static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, b
     return complete;
 }
 
+// Observe the native PCI and controller PM boundaries, independent of GPU
+// resume timing. XNU delivers did-change before notifying power children.
+// A separate lifecycle lock serializes registration and synchronous removal;
+// neither registration nor removal holds the lock used by the callbacks.
+void NVRM::registerHdaMsiInterest()
+{
+    if (!fHdaInterestLock || !fHdaMsiLock) return;
+    IOLockLock(fHdaInterestLock);
+    if (!fHdaInterestStopping) {
+        if (!fHdaPciInterest) {
+            IOPCIDevice *hda = nvrmHdaSibling(fPCI);
+            if (hda) {
+                IOLockLock(fHdaMsiLock);
+                fHdaPciInterest = hda; // transferred retain
+                IOLockUnlock(fHdaMsiLock);
+                auto flags = hda->registerInterestedDriver(this);
+                LOG("HDA MSI interest: PCI flags %lx", (unsigned long)flags);
+            }
+        }
+        if (fHdaPciInterest && !fHdaControllerInterest) {
+            OSIterator *it = fHdaPciInterest->getChildIterator(gIOServicePlane);
+            if (it) {
+                while (OSObject *object = it->getNextObject()) {
+                    auto controller = OSDynamicCast(IOService, object);
+                    if (!controller || !controller->metaCast("AppleHDAController") ||
+                        controller->isInactive()) continue;
+                    controller->retain();
+                    IOLockLock(fHdaMsiLock);
+                    fHdaControllerInterest = controller;
+                    IOLockUnlock(fHdaMsiLock);
+                    auto flags = controller->registerInterestedDriver(this);
+                    LOG("HDA MSI interest: controller flags %lx", (unsigned long)flags);
+                    break;
+                }
+                it->release();
+            }
+        }
+    }
+    IOLockUnlock(fHdaInterestLock);
+}
+
+void NVRM::stopHdaMsiInterest()
+{
+    if (!fHdaInterestLock || !fHdaMsiLock) return;
+    IOLockLock(fHdaInterestLock);
+    fHdaInterestStopping = true;
+    IOLockLock(fHdaMsiLock);
+    fHdaMsiWakeArmed = false;
+    IOService *controller = fHdaControllerInterest;
+    IOService *pci = fHdaPciInterest;
+    fHdaControllerInterest = nullptr;
+    fHdaPciInterest = nullptr;
+    IOLockUnlock(fHdaMsiLock);
+    if (controller) { controller->deRegisterInterestedDriver(this); controller->release(); }
+    if (pci) { pci->deRegisterInterestedDriver(this); pci->release(); }
+    IOLockUnlock(fHdaInterestLock);
+}
+
+IOReturn NVRM::powerStateWillChangeTo(IOPMPowerFlags, unsigned long, IOService *)
+{
+    return kIOPMAckImplied;
+}
+
+IOReturn NVRM::powerStateDidChangeTo(IOPMPowerFlags, unsigned long ordinal, IOService *device)
+{
+    // Both native services use ordinal 2 for the operational state; the
+    // PCI read guard independently requires D0 and memory decode.
+    if (ordinal != 2 || !fHdaMsiLock) return kIOPMAckImplied;
+    IOLockLock(fHdaMsiLock);
+    if (fHdaMsiWakeArmed) {
+        if (device == fHdaPciInterest) repairHdaMsiLocked("pci-post-power");
+        if (device == fHdaControllerInterest) repairHdaMsiLocked("controller-post-power");
+    }
+    IOLockUnlock(fHdaMsiLock);
+    return kIOPMAckImplied;
+}
+
 void NVRM::saveHdaMsi(const char *phase)
 {
     if (!fHdaMsiLock) return;
@@ -2449,16 +2540,30 @@ void NVRM::saveHdaMsi(const char *phase)
         (unsigned)direct, (unsigned)topology, (unsigned)present, (unsigned)retained);
 }
 
-void NVRM::repairHdaMsi(bool finalAttempt)
+void NVRM::finishHdaMsiWake()
 {
-    const char *phase = finalAttempt ? "late" : "early";
     if (!fHdaMsiLock) return;
     IOLockLock(fHdaMsiLock);
-    const auto saved = fHdaMsiSaved;
-    // Keep the pre-sleep route for the final check even if the native audio
-    // PCI function is not yet ready or is reprogrammed during GPU resume.
-    if (finalAttempt) fHdaMsiSaved = {};
+    fHdaMsiWakeArmed = false;
+    fHdaMsiSaved = {};
     IOLockUnlock(fHdaMsiLock);
+    // Refresh the awake baseline for a subsequent sleep cycle.
+    if (!isInactive() && fAdapter) saveHdaMsi("wake-complete");
+}
+
+void NVRM::repairHdaMsi(const char *phase)
+{
+    if (!fHdaMsiLock) return;
+    IOLockLock(fHdaMsiLock);
+    if (fHdaMsiWakeArmed) repairHdaMsiLocked(phase);
+    IOLockUnlock(fHdaMsiLock);
+}
+
+// Serialize the guarded config transactions from RM and native PM callbacks.
+// Keep the verified route until RootPoweredOn, irrespective of GPU timing.
+void NVRM::repairHdaMsiLocked(const char *phase)
+{
+    const auto saved = fHdaMsiSaved;
     if (!saved.valid) { LOG("HDA MSI wake %s: no verified saved route", phase); return; }
     IOPCIDevice *hda = nvrmHdaSibling(fPCI);
     if (!hda) { LOG("HDA MSI wake %s: sibling unavailable", phase); return; }
@@ -2511,6 +2616,11 @@ void NVRM::gpuSuspend()
     setProperty("nvrm-pm", "suspended");
     LOG("sleep #%u: suspending the GPU (NVKMS, then RM standby)", fPmCycles);
     saveHdaMsi("standby");
+    if (fHdaMsiLock) {
+        IOLockLock(fHdaMsiLock);
+        fHdaMsiWakeArmed = true;
+        IOLockUnlock(fHdaMsiLock);
+    }
     notifyFramebuffers(0);
     // NVKMS first: once it is suspended no thread is inside it, so none can hold gKmsLock while it waits at the RM
     // gate (closing the gate first deadlocked against an NVKMS ioctl calling into RM).
@@ -2539,7 +2649,7 @@ void NVRM::gpuResume()
     bool ok = pciRestoreAfterWake() && gpuAnswers();
     // HDAU resumes independently of the GPU. Restore its valid MSI target
     // before native codec enumeration, rather than after the slow RM resume.
-    if (ok) repairHdaMsi(false);
+    if (ok) repairHdaMsi("early");
     if (ok) enableAspmL1();   // the link comes back with whatever IOPCIFamily restored
     if (fIntSrc) fIntSrc->enable();
     NV_STATUS st = ok ? rm_power_management(NULL, &fNv, NV_PM_ACTION_RESUME) : NV_ERR_GPU_IS_LOST;
@@ -2554,7 +2664,7 @@ void NVRM::gpuResume()
     LOG("wake #%u: rm_power_management(RESUME) -> 0x%x, user channels restarted -> 0x%x, %llu ms - %s", fPmCycles,
         (unsigned)st, (unsigned)cst, ns / 1000000ULL,
         ok ? "GPU running, telling the framebuffers" : "GPU LOST: NVKMS refuses all display work until a restart");
-    if (ok) repairHdaMsi(true);
+    if (ok) repairHdaMsi("late");
     notifyFramebuffers(ok ? 1 : 2);
 }
 
@@ -2841,7 +2951,12 @@ IOReturn NVRM::callPlatformFunction(const OSSymbol *fn, bool wait, void *p1, voi
     if (fn && fn->isEqualTo("NVRMHdaMsiSnapshot")) {
         if (isInactive() || !fAdapter || OSAddAtomic(0, &fGpuPm) != kGpuPmRunning)
             return kIOReturnNotReady;
+        registerHdaMsiInterest();
         saveHdaMsi(p1 ? "will-sleep" : "baseline");
+        return kIOReturnSuccess;
+    }
+    if (fn && fn->isEqualTo("NVRMHdaMsiWakeComplete")) {
+        finishHdaMsiWake();
         return kIOReturnSuccess;
     }
     if (fn && fn->isEqualTo("NVRMGpuReady"))         // NVRMFB: may the display engine be touched (not in system sleep)?

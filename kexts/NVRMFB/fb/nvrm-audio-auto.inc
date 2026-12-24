@@ -144,12 +144,12 @@ void NVRMNVDAFramebuffer::hdaTraceFire(thread_call_param_t p0, thread_call_param
 
 // Reuse the normal active-HDA baseline and the early system sleep notification.
 // The NVRM provider snapshots PCI config only; no graphics or display gate.
-void NVRMNVDAFramebuffer::snapshotHdaMsi(bool willSleep)
+void NVRMNVDAFramebuffer::snapshotHdaMsi(bool willSleep, bool wakeComplete)
 {
     if (!fHdaTraceCall || OSAddAtomic(0, &fStopping)) return;
     IOService *rm = getProvider();
     while (rm && strcmp(rm->getMetaClass()->getClassName(), "NVRM") != 0) rm = rm->getProvider();
-    const OSSymbol *fn = OSSymbol::withCString("NVRMHdaMsiSnapshot");
+    const OSSymbol *fn = OSSymbol::withCString(wakeComplete ? "NVRMHdaMsiWakeComplete" : "NVRMHdaMsiSnapshot");
     if (rm && fn) rm->callPlatformFunction(fn, false, (void *)(uintptr_t)willSleep, nullptr, nullptr, nullptr);
     OSSafeReleaseNULL(fn);
 }
