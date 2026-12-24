@@ -23,3 +23,15 @@ static inline NVRMHdaSnapshot nvrmReadHdaSnapshot(Reader &reg)
         reg.read16(0x58), reg.read16(0x5a), reg.read8(0x5c), reg.read8(0x5d)
     };
 }
+
+// Conventional PCI MSI capability offsets depend on the 64-bit-address flag.
+struct NVRMMsiLayout {
+    unsigned data, mask, pending;
+    bool wide, maskable;
+};
+static inline NVRMMsiLayout nvrmMsiLayout(unsigned control)
+{
+    const bool wide = control & 0x80;
+    return {wide ? 0xcu : 0x8u, wide ? 0x10u : 0xcu, wide ? 0x14u : 0x10u,
+            wide, (control & 0x100u) != 0};
+}
