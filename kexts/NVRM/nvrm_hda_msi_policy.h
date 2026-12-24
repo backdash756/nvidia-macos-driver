@@ -30,3 +30,33 @@ static inline bool nvrmMsiRepairAllowed(const NvrmHdaMsiRoute &saved,
         (current.control & 1u) && current.mask == 0 &&
         saved.data == current.data && savedCpuPresent && !currentCpuPresent;
 }
+
+// Firmware may expose inactive ACPI processor placeholders. Count only the
+// fully registered CPUs, and require agreement with the kernel's CPU count.
+struct NvrmMsiCpuTable {
+    unsigned count = 0, placeholders = 0;
+    unsigned long long logical = 0, apic[4] = {};
+
+    bool add(bool hasApic, unsigned long long a, bool hasLogical, unsigned long long n)
+    {
+        if (!hasApic && !hasLogical) { placeholders++; return true; }
+        if (!hasApic || !hasLogical || a >= 256 || n >= 64) return false;
+        const auto bit = 1ull << (a % 64), cpuBit = 1ull << n;
+        if ((apic[a / 64] & bit) || (logical & cpuBit)) return false;
+        apic[a / 64] |= bit;
+        logical |= cpuBit;
+        count++;
+        return true;
+    }
+
+    bool complete(int expected) const
+    {
+        return expected > 0 && expected <= 64 && count == (unsigned)expected &&
+            logical == (~0ull >> (64 - count));
+    }
+
+    bool contains(unsigned a) const
+    {
+        return a < 256 && (apic[a / 64] & (1ull << (a % 64)));
+    }
+};
