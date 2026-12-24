@@ -2395,33 +2395,37 @@ static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda)
 static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, bool &newPresent)
 {
     oldPresent = newPresent = false;
+    int expected = 0;
+    if (nvrmSysR("hw.logicalcpu_max", &expected) != 0 || expected <= 0 || expected > 64) {
+        LOG("HDA MSI topology: kernel CPU count unavailable (%d)", expected);
+        return false;
+    }
     IORegistryEntry *cpus = IORegistryEntry::fromPath("/cpus", gIODTPlane);
     if (!cpus) { LOG("HDA MSI topology: /cpus unavailable"); return false; }
     OSIterator *it = cpus->getChildIterator(gIODTPlane);
     cpus->release();
     if (!it) return false;
     bool valid = true;
-    unsigned count = 0;
-    uint64_t logical = 0, apic[4] = {};
+    NvrmMsiCpuTable table;
     while (OSObject *object = it->getNextObject()) {
         auto cpu = OSDynamicCast(IORegistryEntry, object);
-        auto id = cpu ? OSDynamicCast(OSNumber, cpu->getProperty("processor-lapic")) : nullptr;
-        auto number = cpu ? OSDynamicCast(OSNumber, cpu->getProperty("processor-number")) : nullptr;
-        if (!id || !number || id->unsigned64BitValue() >= 256 || number->unsigned64BitValue() >= 64) {
+        if (!cpu) { valid = false; break; }
+        auto idProperty = cpu->getProperty("processor-lapic");
+        auto numberProperty = cpu->getProperty("processor-number");
+        auto id = OSDynamicCast(OSNumber, idProperty);
+        auto number = OSDynamicCast(OSNumber, numberProperty);
+        if ((idProperty && !id) || (numberProperty && !number) ||
+            !table.add(id != nullptr, id ? id->unsigned64BitValue() : 0,
+                       number != nullptr, number ? number->unsigned64BitValue() : 0)) {
             valid = false; break;
         }
-        unsigned a = id->unsigned32BitValue(), n = number->unsigned32BitValue();
-        uint64_t bit = 1ull << (a % 64), cpuBit = 1ull << n;
-        if ((apic[a / 64] & bit) || (logical & cpuBit)) { valid = false; break; }
-        apic[a / 64] |= bit;
-        logical |= cpuBit;
-        count++;
-        oldPresent |= a == saved;
-        newPresent |= a == current;
     }
     it->release();
-    const bool complete = valid && count && logical == (~0ull >> (64 - count));
-    if (!complete) LOG("HDA MSI topology: incomplete CPU table (%u valid entries)", count);
+    const bool complete = valid && table.complete(expected);
+    oldPresent = table.contains(saved);
+    newPresent = table.contains(current);
+    LOG("HDA MSI topology: %u registered, %u placeholders, kernel %d, complete %u",
+        table.count, table.placeholders, expected, (unsigned)complete);
     return complete;
 }
 

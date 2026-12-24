@@ -34,4 +34,23 @@ int main()
     assert(!nvrmMsiRepairAllowed(saved, changed, true, false));
     changed = current; changed.valid = false;
     assert(!nvrmMsiRepairAllowed(saved, changed, true, false));
+
+    // Z690 firmware exposes 64 entries but only 32 registered LAPICs.
+    const unsigned ids[] = {0,1,8,9,16,17,24,25,32,33,40,41,48,49,56,57,
+                            64,66,68,70,72,74,76,78,80,82,84,86,88,90,92,94};
+    NvrmMsiCpuTable table;
+    for (unsigned n = 0; n < 32; ++n) assert(table.add(true, ids[n], true, n));
+    for (unsigned n = 32; n < 64; ++n) assert(table.add(false, 0, false, 0));
+    assert(table.count == 32 && table.placeholders == 32);
+    assert(table.complete(32) && !table.complete(64) && !table.complete(31));
+    assert(table.contains(0) && table.contains(94) && !table.contains(96));
+    assert(nvrmMsiRepairAllowed(saved, current, table.contains(0), table.contains(96)));
+    assert(!table.add(true, 96, false, 0));  // partial registration
+    assert(!table.add(false, 0, true, 32));
+    assert(!table.add(true, 0, true, 32));  // repeated APIC
+    assert(!table.add(true, 96, true, 0));  // repeated processor number
+    assert(!table.add(true, 256, true, 32));
+    NvrmMsiCpuTable gap;
+    assert(gap.add(true, 0, true, 0) && gap.add(true, 1, true, 2));
+    assert(!gap.complete(2));
 }
