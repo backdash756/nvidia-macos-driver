@@ -2365,7 +2365,7 @@ static IOPCIDevice *nvrmHdaSibling(IOPCIDevice *gpu)
     return hda;
 }
 
-static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda)
+static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda, bool requireBusMaster)
 {
     NvrmHdaMsiRoute route = {};
     UInt8 pm = 0, msi = 0;
@@ -2374,7 +2374,7 @@ static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda)
     const unsigned command = hda->configRead16(kIOPCIConfigCommand);
     const unsigned pmcsr = pm ? hda->configRead16(pm + 4) : 0xffff;
     if (!pm || msi < 0x40 || msi > 0xe8 || (msi & 3) ||
-        (pmcsr & 3u) || (command & 6u) != 6u) {
+        !nvrmMsiConfigReadable(command, pmcsr, requireBusMaster)) {
         LOG("HDA MSI read rejected: PM cap=%02x PMCSR=%04x MSI cap=%02x CMD=%04x", pm, pmcsr, msi, command);
         return route;
     }
@@ -2434,7 +2434,7 @@ void NVRM::saveHdaMsi(const char *phase)
     if (!fHdaMsiLock) return;
     IOPCIDevice *hda = nvrmHdaSibling(fPCI);
     if (!hda) { LOG("HDA MSI %s: sibling unavailable", phase); return; }
-    auto route = nvrmReadHdaMsi(hda);
+    auto route = nvrmReadHdaMsi(hda, true);
     const unsigned command = hda->configRead16(kIOPCIConfigCommand);
     hda->release();
     bool present = false, unused = false;
@@ -2462,14 +2462,15 @@ void NVRM::repairHdaMsi(bool finalAttempt)
     if (!saved.valid) { LOG("HDA MSI wake %s: no verified saved route", phase); return; }
     IOPCIDevice *hda = nvrmHdaSibling(fPCI);
     if (!hda) { LOG("HDA MSI wake %s: sibling unavailable", phase); return; }
-    const auto current = nvrmReadHdaMsi(hda);
+    const unsigned command = hda->configRead16(kIOPCIConfigCommand);
+    const auto current = nvrmReadHdaMsi(hda, false);
     bool oldPresent = false, newPresent = false;
     bool verified = nvrmHdaMsiCpus(nvrmMsiDestination(saved), nvrmMsiDestination(current),
                                    oldPresent, newPresent);
     if (verified && nvrmMsiRepairAllowed(saved, current, oldPresent, newPresent)) {
         // Reconfirm the snapshot before masking the single native vector.
         // Leave MSI enabled and preserve pending events, vector and data.
-        auto now = nvrmReadHdaMsi(hda);
+        auto now = nvrmReadHdaMsi(hda, false);
         unsigned msi = current.capability;
         if (now.address == current.address && now.control == current.control &&
             nvrmMsiRepairAllowed(saved, now, oldPresent, newPresent)) {
@@ -2483,10 +2484,11 @@ void NVRM::repairHdaMsi(bool finalAttempt)
                     hda->configWrite32(msi + 4, current.address);
             }
             hda->configWrite32(msi + 16, current.mask);
-            LOG("HDA MSI wake %s: invalid destination %u -> %u, address readback %08x data %04x control %04x mask %08x",
+            LOG("HDA MSI wake %s: invalid destination %u -> %u, address readback %08x data %04x control %04x mask %08x CMD %04x -> %04x",
                 phase, nvrmMsiDestination(current), nvrmMsiDestination(saved),
                 hda->configRead32(msi + 4), hda->configRead16(msi + 12),
-                hda->configRead16(msi + 2), hda->configRead32(msi + 16));
+                hda->configRead16(msi + 2), hda->configRead32(msi + 16),
+                command, hda->configRead16(kIOPCIConfigCommand));
         } else {
             LOG("HDA MSI wake %s: route changed before mask; repair skipped", phase);
         }
