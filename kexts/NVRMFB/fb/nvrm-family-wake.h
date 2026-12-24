@@ -37,6 +37,7 @@ public:
 
     bool pending() const { return hasPending(snapshot()); }
     bool ready() const { return isReady(snapshot()); }
+    bool gpuReady() const { return snapshot() & kGpuReady; }
     // Codec topology reads are optional work. They must wait until the system power transition
     // and the required framebuffer notifications are complete. Ordinary DPMS and boot can probe.
     static bool audioBlocked(unsigned bits) { return bits & (kRootTransition | kPending | kDelivering); }

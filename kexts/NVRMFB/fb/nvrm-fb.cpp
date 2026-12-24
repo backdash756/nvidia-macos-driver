@@ -757,6 +757,12 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     void publishDisplayAudioPropertiesNow(const NvKmsKapiConnectorInfo *connectorInfo);
     static void audioFire(thread_call_param_t, thread_call_param_t);
     thread_call_t fAudioCall = nullptr;
+    // Diagnostic only: a normal-running baseline and three asynchronous wake samples.
+    thread_call_t fHdaTraceCall = nullptr;
+    unsigned fHdaTraceToken = 0;
+    void armHdaTrace(unsigned phase, uint64_t deadline = 0);
+    static void hdaTraceFire(thread_call_param_t, thread_call_param_t);
+    void traceHdaController(const char *phase, unsigned token);
     IONotifier *fAudioReady = nullptr, *fCodecReady = nullptr;
     static bool audioReady(void *, void *, IOService *, IONotifier *);
     uint64_t fAudioGeneration = 0;
@@ -3478,6 +3484,7 @@ bool NVRMNVDAFramebuffer::start(IOService *provider)
                                        : fHwVblWanted ? "deferred until NVKMS latches a flip on this head" : "not available - the timer stays the VBL");
     fReflip = nvrmfbCall(reflipFire, this);
     fGpuWake = nvrmfbCall(gpuWakeFire, this);
+    if (fIndex == 0) fHdaTraceCall = nvrmfbCall(hdaTraceFire, this);
     // Use the same priority kernel interest as IOGraphics. XNU may filter
     // the legacy general-interest notifications during a graphics capability transition.
     fRootPowerInterest = registerPrioritySleepWakeInterest(&NVRMNVDAFramebuffer::rootPowerInterest, this);
@@ -3505,6 +3512,11 @@ bool NVRMNVDAFramebuffer::start(IOService *provider)
     }
     registerPowerDriver(this, kFBPowerStates, 2);
     FBLOG("registerPowerDriver(2 states) done");
+    if (fHdaTraceCall) {
+        uint64_t deadline;
+        clock_interval_to_deadline(5, kSecondScale, &deadline);
+        armHdaTrace(1, deadline);
+    }
     FBLOG("started on %s", provider->getName());
     fbGuardCleared("the framebuffer has its scanout memory and a display mode");
     return true;
@@ -3541,7 +3553,7 @@ void NVRMNVDAFramebuffer::stop(IOService *provider)
         if (sl) IORecursiveLockUnlock(sl);
         if (mine) release();
     }
-    thread_call_t *calls[] = {&fHwVblCall, &fReflip, &fGpuWake, &fBars, &fVblTimer, &fSampler, &fHeadProbe, &fCursorCall, &fConnectNotify, &fAudioCall};
+    thread_call_t *calls[] = {&fHwVblCall, &fReflip, &fGpuWake, &fBars, &fVblTimer, &fSampler, &fHeadProbe, &fCursorCall, &fConnectNotify, &fAudioCall, &fHdaTraceCall};
     for (unsigned i = 0; i < sizeof calls / sizeof calls[0]; ++i) {
         thread_call_t call = *calls[i];
         if (!call) continue;
@@ -5183,12 +5195,15 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
               fHead, (unsigned long)st, (unsigned)fFamilyWake.pending(), (unsigned)fPowerOn);
         if (st == 0) {
             if (fModeSet && fSurf) fHeadSlept = true;   // nvKmsSuspend shuts every head down
+            armHdaTrace(0);
             noteFamilyWake(NVRMFamilyWakeState::GpuStandby);
             FBLOG("GPU going to standby: head %u off with it", fHead);
         } else if (st == 1) {
             noteFamilyWake(NVRMFamilyWakeState::GpuResumed);
+            armHdaTrace(2);
             if (fGpuWake) scheduleCall(fGpuWake, 0);
         } else {
+            armHdaTrace(0);
             noteFamilyWake(NVRMFamilyWakeState::GpuLost);
             FBLOG("GPU lost on wake: head %u stays dark (restart needed)", fHead);
         }
@@ -5784,6 +5799,7 @@ IOReturn NVRMNVDAFramebuffer::rootPowerInterest(void *target, void *, UInt32 mes
     case kIOMessageCanSystemSleep:
         break;
     case kIOMessageSystemWillSleep:
+        me->armHdaTrace(0);
         me->noteFamilyWake(NVRMFamilyWakeState::RootWillSleep);
         break;
     case kIOMessageSystemWillPowerOn:

@@ -35,6 +35,100 @@ static IOService *audioTopologyService(IORegistryEntry *entry)
     return found;
 }
 
+#include "nvrm-hda-trace.h"
+
+// Resolve only the NVIDIA HD-audio function behind the same PCI provider as this GPU.
+// The native driver retains ownership of its register and DMA state.
+void NVRMNVDAFramebuffer::traceHdaController(const char *phase, unsigned token)
+{
+    auto gpu = audioGpu(getProvider());
+    auto parent = gpu ? gpu->getParentEntry(gIOServicePlane) : nullptr;
+    OSIterator *it = parent ? parent->getChildIterator(gIOServicePlane) : nullptr;
+    IOPCIDevice *hda = nullptr;
+    while (it) {
+        OSObject *object = it->getNextObject();
+        if (!object) break;
+        auto pci = OSDynamicCast(IOPCIDevice, object);
+        if (!pci || pci->getBusNumber() != gpu->getBusNumber() ||
+            pci->getDeviceNumber() != gpu->getDeviceNumber() || pci->getFunctionNumber() != 1 ||
+            pci->configRead16(0) != 0x10de ||
+            (pci->configRead32(kIOPCIConfigClassCode) >> 8) != 0x040300) continue;
+        hda = pci; hda->retain(); break;
+    }
+    OSSafeReleaseNULL(it);
+    if (!hda) { FBLOG("HDA trace %s: matching PCI audio function unavailable", phase); return; }
+    NVRMCallReference ref(hda);
+    UInt8 pm = 0, msi = 0;
+    hda->findPCICapability(kIOPCIPowerManagementCapability, &pm);
+    hda->findPCICapability(kIOPCIMSICapability, &msi);
+    const unsigned command = hda->configRead16(kIOPCIConfigCommand);
+    const unsigned pmcsr = pm ? hda->configRead16(pm + 4) : 0xffff;
+    const unsigned msiCtl = msi ? hda->configRead16(msi + 2) : 0xffff;
+    FBLOG("HDA trace %s PCI: CMD=%04x PMCSR=%04x MSICTL=%04x", phase, command, pmcsr, msiCtl);
+    // Never force D0 or enable decode. Skip an unavailable, disabled or unassigned BAR.
+    const UInt32 raw = hda->configRead32(kIOPCIConfigBaseAddress0);
+    if (!nvrmHdaReadable(command, pmcsr) || raw == 0xffffffffu || (raw & 1u)) return;
+    uint64_t bar = raw & ~0xfull;
+    const bool wideBar = (raw & 6u) == 4u;
+    const UInt32 high = wideBar ? hda->configRead32(kIOPCIConfigBaseAddress0 + 4) : 0;
+    bar |= (uint64_t)high << 32;
+    if (!bar || __atomic_load_n(&fHdaTraceToken, __ATOMIC_ACQUIRE) != token) return;
+    IOMemoryMap *mapping = hda->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0,
+                                                          kIOMapInhibitCache | kIOMapReadOnly);
+    if (!mapping) { FBLOG("HDA trace %s: read-only BAR mapping unavailable", phase); return; }
+    NVRMCallReference mapRef(mapping);
+    if (mapping->getLength() < 0x5e || mapping->getPhysicalAddress() != bar ||
+        !mapping->getVirtualAddress() || hda->configRead32(kIOPCIConfigBaseAddress0) != raw ||
+        (wideBar && hda->configRead32(kIOPCIConfigBaseAddress0 + 4) != high) ||
+        OSAddAtomic(0, &fStopping) || __atomic_load_n(&fHdaTraceToken, __ATOMIC_ACQUIRE) != token ||
+        !nvrmHdaReadable(hda->configRead16(kIOPCIConfigCommand), pm ? hda->configRead16(pm + 4) : 0xffff)) {
+        FBLOG("HDA trace %s: BAR or power changed; MMIO skipped", phase);
+        return;
+    }
+    struct Reader {
+        const volatile uint8_t *base;
+        unsigned read8(unsigned off) { return base[off]; }
+        unsigned read16(unsigned off) { return *reinterpret_cast<const volatile uint16_t *>(base + off); }
+        unsigned read32(unsigned off) { return *reinterpret_cast<const volatile uint32_t *>(base + off); }
+    } reader{reinterpret_cast<const volatile uint8_t *>(mapping->getVirtualAddress())};
+    const auto v = nvrmReadHdaSnapshot(reader);
+    FBLOG("HDA trace %s controller: GCAP=%04x GCTL=%08x STATESTS=%04x INTCTL=%08x INTSTS=%08x WALLCLK=%08x",
+          phase, v.gcap, v.gctl, v.statests, v.intctl, v.intsts, v.wallclk);
+    FBLOG("HDA trace %s rings: CORBWP=%04x CORBRP=%04x CORBCTL=%02x CORBSTS=%02x RIRBWP=%04x RINTCNT=%04x RIRBCTL=%02x RIRBSTS=%02x",
+          phase, v.corbwp, v.corbrp, v.corbctl, v.corbsts, v.rirbwp, v.rintcnt, v.rirbctl, v.rirbsts);
+}
+
+void NVRMNVDAFramebuffer::armHdaTrace(unsigned phase, uint64_t deadline)
+{
+    if (!fHdaTraceCall) return;
+    unsigned old = __atomic_load_n(&fHdaTraceToken, __ATOMIC_ACQUIRE);
+    // A generation change invalidates callbacks from a previous sleep.
+    while (!__atomic_compare_exchange_n(&fHdaTraceToken, &old, ((old & ~7u) + 8u) | phase,
+                                        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    if (phase) scheduleCall(fHdaTraceCall, deadline);
+}
+
+void NVRMNVDAFramebuffer::hdaTraceFire(thread_call_param_t p0, thread_call_param_t)
+{
+    auto me = static_cast<NVRMNVDAFramebuffer *>(p0);
+    NVRMCallReference reference(me);
+    unsigned token = __atomic_load_n(&me->fHdaTraceToken, __ATOMIC_ACQUIRE);
+    const unsigned phase = token & 7u;
+    if (!phase || OSAddAtomic(0, &me->fStopping)) return;
+    if (phase == 1 ? !me->fFamilyWake.audioBlocked() : me->fFamilyWake.gpuReady()) {
+        const char *label = phase == 1 ? "baseline" : phase == 2 ? "resume" : phase == 3 ? "wake+10s" : "wake+12s";
+        // Separate worker, outside the framebuffer and display gates.
+        me->traceHdaController(label, token);
+    }
+    const unsigned nextPhase = phase == 2 ? 3 : phase == 3 ? 4 : 0;
+    if (__atomic_compare_exchange_n(&me->fHdaTraceToken, &token, (token & ~7u) | nextPhase,
+                                     false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && nextPhase) {
+        uint64_t deadline;
+        clock_interval_to_deadline(phase == 2 ? 10 : 2, kSecondScale, &deadline);
+        me->scheduleCall(me->fHdaTraceCall, deadline);
+    }
+}
+
 static bool audioCodecValid(OSData *data)
 {
     if (!data || data->getLength() != 4) return false;
