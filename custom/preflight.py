@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 import subprocess
 
-from build import describe, system_fingerprints
+from build import describe, regression_test_paths, system_fingerprints
 from bug001_userland import inspect_pair
-from port import git
+from port import git, verify_version
 
 KERNELS = Path("/System/Library/KernelCollections")
 ACTIVE = Path("/Library/KernelCollections/AuxiliaryKernelExtensions.kc")
@@ -34,6 +34,13 @@ def preflight(folder):
     if not folder.is_relative_to(local) or folder == local:
         raise ValueError("build folder must be under .git/local/")
     receipt = json.loads((folder / "receipt.json").read_text())
+    _, plan, patches = verify_version(receipt["release"])
+    if receipt["patches"] != patches:
+        raise ValueError("build receipt does not account for the reviewed patch set")
+    if any(receipt["tests"].get(test) != "passed" for test in regression_test_paths(plan)):
+        raise ValueError("build receipt is missing required regression tests")
+    if "BUG-001" in patches and "bug_001" not in receipt:
+        raise ValueError("build receipt is missing the reviewed BUG-001 binary pair")
     if "bug_001" in receipt:
         bundle = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle"
         if inspect_pair(bundle) != receipt["bug_001"]["binaries"]:

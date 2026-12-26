@@ -2,6 +2,8 @@
 
 BUG-001 ist für den produktiven Custom-3.3-Daily-Driver freigegeben. Die Hardwareabnahme betrifft das signierte Paket aus Quellstand `70c8890c`. Der frühere 3.3-Stand `c02001e8` ist über den Branch `backup/custom-3.3-rtx5080-pre-bug-001` und die vor dem Tausch verifizierte lokale Sicherung rückspielbar. [Entwicklung und Hostbefunde](BUG-001.md)
 
+Die spätere [Sleep-/Wake-/HDA-Abnahme 032](WAKE-ACCEPTANCE-032.md) ergänzt diese historische Abnahme mit einem neuen NVRM/NVRMFB-Paar. BUG-001 und die übrigen Paketkomponenten bleiben Teil der zentralen 3.3-Referenz. Die dort aufgeführten 27 Patch-IDs sind heute verbindlich; die folgende Paketbeschreibung betrifft das ursprünglich geprüfte BUG-001-Paket.
+
 ## Hardwareabnahme am 17. Dezember 2026
 
 - Neustart mit aktualisierter AuxKC erfolgreich. Die bisherigen Treiberfunktionen blieben erhalten. Die vier Displays liefen mit 180/60/60/60 Hz.
@@ -37,7 +39,7 @@ python3 -B custom/build.py 3.3 \
   --compare-installed
 ```
 
-Der Ausgabepfad liegt unter `local/` des gemeinsamen Git-Verzeichnisses. Der Build kompiliert das Userland-Paar zusammen, signiert das Bundle und speichert Quellrevision, UUIDs, Hashes, Exportliste und Tests in `receipt.json`. Für 3.4.1 aus einer sauberen Kopie der produktiven 3.3-Referenz `python3 -B custom/port.py port 3.4.1` verwenden. Der Port stoppt bei Konflikten, abweichenden Diff-Identitäten oder fehlenden Dispositionen.
+Der Ausgabepfad liegt unter `local/` des gemeinsamen Git-Verzeichnisses. Der Build kompiliert das Userland-Paar zusammen, signiert das Bundle und speichert Quellrevision, UUIDs, Hashes, Exportliste und Tests in `receipt.json`. Der frühere 3.4.1-Port ist historisch. Eine künftige Portierung benötigt zuerst einen vollständigen Plan für alle akzeptierten Patches einschließlich 032. Der Port stoppt bei Konflikten, abweichenden Diff-Identitäten oder fehlenden Dispositionen.
 
 Für spätere Releases zusätzlich NVK-Boost-Prüfung, H.264-Gate, App/XPC-Registrierung, Prioritäten und die Lieferkette beider Userland-Dateien abgleichen. Nur bei belegter gleichwertiger Upstream-Implementierung die Disposition auf `upstream` setzen. Der Build prüft dann den offiziellen Binärsatz anhand des derzeit erwarteten Aufruf- und Exportvertrags. Falls Upstream einen gleichwertigen, aber anderen Binärvertrag implementiert, muss diese Prüfung mit einem passenden Test angepasst werden. Die Hardwareabnahme bleibt Teil jeder Freigabe.
 

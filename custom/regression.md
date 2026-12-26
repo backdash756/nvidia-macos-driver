@@ -2,20 +2,24 @@
 
 Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 180 Hz, zwei weitere Zweige über DP-HDMI und der TV über AVR, je 60 Hz. Die letzten bestätigten Namen sind LG ULTRAGEAR, LG ULTRAFINE, HDMI MATRIX und DENON-AVR.
 
-| Kext | Offizieller 3.3-Ausgangsstand | Geladene und reproduzierte Custom-Referenz |
+| Kext | Offizieller 3.3-Ausgangsstand | Abgenommene Custom-Referenz 032 |
 | --- | --- | --- |
-| NVRM | `7B01D80D-3770-32C3-BB83-CF871C78E78D` | `2B3A98BB-9EDD-3818-9715-DCA8D3313D55` |
-| NVRMFB | `5892338C-F15B-3AE5-9C17-216802745621` | `AC4E2192-989A-3C3B-9D50-906123815416` |
+| NVRM | `7B01D80D-3770-32C3-BB83-CF871C78E78D` | `BC930DBC-1440-37F0-9397-71271F0A3D0D` |
+| NVRMFB | `5892338C-F15B-3AE5-9C17-216802745621` | `7FBC28A7-F136-3F26-9816-0E435DB69368` |
 | NVAccel | `E8D701C8-FB9C-3EA2-8BF3-F439DDAE6A76` | `E23AFCBC-FD59-3C86-998C-7D7415666CAF` |
 | NMXAudio | `1737D9F3-C9D8-3D72-ACCF-514C4C18FE48` | dieselbe UUID, Gerätebindung über Info.plist |
 
-Die Basen sind `8e5351e1367fa00663312415f3a371cf7aebfa05` und `f2ca179bedcfb96eeff35aec2947648a434850c2`. Zwischen den Tags v3.3 und v3.4.1 gibt es unter `kexts/` keine Änderungen. Die offiziellen Metal- und Encoder-Korrekturen bleiben aus dem 3.4.1-Paket erhalten. Der NVIDIA-Build verwendet 620.70.06. Der Wiederholungsbuild aus einem frischen Archiv hat 1121 RM- und 225 NVKMS-Objekte ohne Kompilierfehler erzeugt.
+Die verbindliche Basis ist v3.3 (`8e5351e1367fa00663312415f3a371cf7aebfa05`). Die frühere 3.4.1-Referenz ist historisch. Der installierte 3.3-Stand verwendet das separat abgenommene BUG-001-Userland-Paar und die späteren NVRM/NVRMFB-Binärdateien aus 032. Der NVIDIA-Build verwendet 620.70.06. Der Wiederholungsbuild aus einem frischen Archiv hat 1121 RM- und 225 NVKMS-Objekte ohne Kompilierfehler erzeugt.
 
 ## H.264-Hardwareabnahme
 
 Der produktive 3.3-Build enthält BUG-001. IINA und VLC dekodierten die Referenzszene ohne sichtbare Artefakte bei 0,59–0,73 ms NVDEC-Engine-Zeit pro Frame. Ein einzelner Timeout (`-12909`, 1000 ms) blieb ohne beobachtete Auswirkung. [Hardwareabnahme und Rückweg](BUG-001-ABNAHME.md)
 
-## Messungen
+## Sleep-/Wake-/HDA-Abnahme
+
+Der Quellstand `81e7ce778180520a097d4f1a3fcb7cb1f7fc36db` ist unter `wake-accepted/3.3-four-head-032` erhalten. Vier-Monitor-Wake in 2,275 s wurde durch zwei aufeinanderfolgende Läufe von 2,259 und 2,275 s bestätigt. Die native Controller-Post-Power-Prüfung korrigierte die nach der GPU-Frühprüfung veränderte MSI-Route, HDA quittierte nach 463/464 ms. [Detailnachweise und Binäridentitäten](WAKE-ACCEPTANCE-032.md). Die Langzeitabnahme bleibt offen. Der Hotplug-Kandidat `4d2bdad7` wurde gebaut und lokal geprüft, aber nicht installiert.
+
+## Messungen vor Wake-Abnahme 032
 
 Der gesonderte [Leerlaufvergleich für die NVK-Energieoption](boost.md) dokumentiert 55,11 W → 34,79 W bei unverändertem Viermonitorbetrieb.
 
@@ -49,5 +53,7 @@ Die HOME-Rückkehr vor den neuen Pixeln erklärt, wie auf Direkt-Scanout länger
 | 10. Dezember | NVAccel `11ED5E95` | Separater GPU-Warte-Trace. Nur gebaut. |
 | 10. Dezember | NVRMFB `62BF30E9` | Display-Gate-Diagnose (Warte- und Haltezeit). |
 | 12. Dezember | NVRMFB `AC4E2192` | Verzögerte Flip-Bestätigung für reguläre Direktflips ab drei geeigneten Displays desselben Geräts. |
+| 17. Dezember | BUG-001 `70c8890c` | Abgenommenes H.264-Userland-Paar. |
+| 24. Dezember | NVRM `BC930DBC`, NVRMFB `7FBC28A7` | Gemeinsamer Paarbuild aus 032, Vier-Monitor-Wake und Wiederholbarkeit bestätigt. |
 
 Die öffentliche Referenz archiviert die Quellpatches. Der private Arbeitsindex verweist auf die ursprünglichen Messungen, Buildlogs und vorhandenen Backups. Die gemeinsame Trace-Headerdatei enthält die Vereinigung der in den unabhängig erstellten Kexts verwendeten Event-Nummern. Die produktive Ereigniscodierung blieb gleich. Der GPU-Wartepatch für Ereignis 33 bleibt im Archiv. Die Diagnose arbeitet mit privilegierten Opt-in-Snapshots. Rohdaten können Speicheradressen enthalten und bleiben lokal.

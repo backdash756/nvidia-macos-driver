@@ -51,13 +51,22 @@ def release(version):
         raise ValueError(f"{version}: the release plan must account for exactly {sorted(ids)}")
     if git("rev-parse", f"refs/tags/v{version}^{{commit}}") != plan["tag"]:
         raise ValueError(f"{version}: official tag SHA does not match the reviewed release")
+    seen = set()
     for patch in config["patches"]:
-        decision = plan["patches"][patch["id"]]
+        key = patch["id"]
+        if key in seen or not set(patch["depends_on"]) <= seen:
+            raise ValueError(f"{key}: duplicate patch or missing/out-of-order dependency")
+        seen.add(key)
+        decision = plan["patches"][key]
         state = decision["state"]
         if state not in {"applied", "adapted", "upstream"}:
             raise ValueError(f'{patch["id"]}: unsupported or incomplete disposition')
         if state != "applied" and not all(decision.get(key) for key in ("evidence", "tests")):
             raise ValueError(f'{patch["id"]}: {state} requires code evidence and a regression test')
+        if state == "applied" and not set(patch["files"]) <= set(decision.get("files", {})):
+            raise ValueError(f"{key}: missing reference file digests")
+        if state == "applied" and not set(patch["tests"]) <= set(plan["tests"]) | set(decision.get("tests", [])):
+            raise ValueError(f"{key}: missing reference regression tests")
         if not decision.get("files") or not all(
             re.fullmatch(r"[a-f0-9]{64}", digest) for digest in decision["files"].values()
         ):
