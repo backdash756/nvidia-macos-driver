@@ -71,6 +71,39 @@ def patch_identity(commit):
     return result.split()[0]
 
 
+def historical_patch_commits(config, plan):
+    """Use explicit reference mappings for accepted commits predating patch trailers."""
+    reference_plan = config["releases"][config["reference_version"]]["patches"]
+    commits = {}
+    for patch in config["patches"]:
+        key = patch["id"]
+        reference = reference_plan[key].get("reference_commit")
+        if reference is None:
+            continue
+        if reference != patch["reference_commit"]:
+            raise ValueError(f"{key}: historical reference disagrees with inventory")
+        decision = plan["patches"][key]
+        candidates = {reference}
+        if decision["state"] == "adapted":
+            candidates.add(decision["port_commit"])
+        for candidate in candidates:
+            if candidate in commits:
+                raise ValueError(f"{key}: historical commit already assigned to {commits[candidate]}")
+            commits[candidate] = key
+    return commits
+
+
+def commit_patch_tags(commit, historical):
+    message = git("show", "-s", "--format=%B", commit)
+    tags = re.findall(r"^Custom-Patch: ([-A-Z0-9]+)$", message, re.M)
+    # A port created by cherry-pick -x preserves the reviewed source identity.
+    sources = [commit] + re.findall(r"^\(cherry picked from commit ([a-f0-9]{40})\)$", message, re.M)
+    matches = {historical[source] for source in sources if source in historical}
+    if len(matches) > 1 or (matches and tags and set(tags) != matches):
+        raise ValueError(f"{commit}: conflicting historical patch assignment")
+    return tags or sorted(matches)
+
+
 def verify_version(version):
     config, plan = release(version)
     git("merge-base", "--is-ancestor", plan["tag"], "HEAD")
@@ -80,8 +113,9 @@ def verify_version(version):
         if sha256(ROOT / path) != digest:
             raise ValueError(f"{version}: {path} differs from the reviewed boost source")
     patches = {}
+    historical = historical_patch_commits(config, plan)
     for commit in git("rev-list", "--reverse", f'{plan["tag"]}..HEAD').splitlines():
-        tags = re.findall(r"^Custom-Patch: ([-A-Z0-9]+)$", git("show", "-s", "--format=%B", commit), re.M)
+        tags = commit_patch_tags(commit, historical)
         for tag in tags:
             if tag in patches:
                 raise ValueError(f"{tag}: multiple candidate commits")
@@ -113,15 +147,16 @@ def port(version):
         raise ValueError("start the port from a clean reference branch")
     reference = git("rev-parse", "HEAD")
     reference_version = config["reference_version"]
-    verify_version(reference_version)
+    _, _, reviewed = verify_version(reference_version)
+    reference_patches = {value["commit"]: key for key, value in reviewed.items()
+                         if value["state"] != "upstream"}
     lower = config["releases"][reference_version]["tag"]
     branch = config.get("branch_template", "custom/{version}-rtx5080").format(version=version)
     git("switch", "-c", branch, plan["tag"])
     # The complete tool/history commits follow the functional ones on the reference branch.
     for commit in git("rev-list", "--reverse", f"{lower}..{reference}").splitlines():
-        patch = re.search(r"^Custom-Patch: ([-A-Z0-9]+)$", git("show", "-s", "--format=%B", commit), re.M)
-        if patch:
-            key = patch[1]
+        key = reference_patches.get(commit)
+        if key:
             decision = plan["patches"][key]
             if decision["state"] == "upstream":
                 continue
