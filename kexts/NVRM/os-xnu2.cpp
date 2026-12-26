@@ -1262,7 +1262,10 @@ NV_STATUS NV_API_CALL nv_alloc_pages(nv_state_t *nv, NvU32 page_count, NvU64 pag
     if (nv_xnu_chat()) kprintf("NVRM-xnu: >nv_alloc_pages count=%u page_size=0x%llx contig=%u cache=%u zeroed=%u (%llu KB)\n",
             page_count, pageSize, contiguous, cache_type, zeroed, bytes >> 10);
     IOOptionBits opts = kIODirectionInOut | kIOMemoryKernelUserShared;
-    if (contiguous || pageSize > PAGE_SIZE) opts |= kIOMemoryPhysicallyContiguous;
+    // RM's AT_CPU PTEs describe host physical RAM, including when a device mapper exists.
+    // With a system mapper, kIOMemoryPhysicallyContiguous alone allows scattered host pages.
+    const bool hostContiguous = contiguous || pageSize > PAGE_SIZE;
+    if (hostContiguous) opts |= kIOMemoryPhysicallyContiguous | kIOMemoryHostPhysicallyContiguous;
     if (cache_type == NV_MEMORY_UNCACHED) opts |= kIOMapInhibitCache;
     else if (cache_type == NV_MEMORY_WRITECOMBINED) opts |= kIOMapWriteCombineCache;
     uint64_t mask = (nv_xnu_dma_bits >= 64) ? 0xFFFFFFFFFFFFF000ULL : ((1ULL << nv_xnu_dma_bits) - 1) & ~0xFFFULL;
@@ -1275,11 +1278,20 @@ NV_STATUS NV_API_CALL nv_alloc_pages(nv_state_t *nv, NvU32 page_count, NvU64 pag
     void *va = md->getBytesNoCopy();
     if (zeroed && va) nvx2_memset(va, 0, (size_t)bytes);
     NvU32 n = contiguous ? 1 : page_count;
-    for (NvU32 i = 0; i < n; i++) {
+    NvU64 hostBase = 0;
+    for (NvU64 offset = 0; offset < bytes; ) {
         IOByteCount len = 0;
-        addr64_t phys = md->getPhysicalSegment((IOByteCount)((NvU64)i * PAGE_SIZE), &len, kIOMemoryMapperNone);
-        if (phys == 0) { kprintf("NVRM-xnu:   getPhysicalSegment(page %u) FAILED\n", i); md->complete(); md->release(); return NV_ERR_NO_MEMORY; }
-        pte_array[i] = phys;
+        const NvU64 phys = md->getPhysicalSegment(offset, &len, kIOMemoryMapperNone);
+        const NvU64 length = len > bytes - offset ? bytes - offset : len;
+        // Validate the full physical range before exposing the CPU PTEs, even if RM
+        // only requested one base address for a contiguous allocation.
+        if (!phys || (hostContiguous && !nv_dma_accept_segment(&hostBase, true, offset, bytes, PAGE_SIZE, 64, phys, length)) ||
+            !nv_dma_accept_segment(pte_array, contiguous, offset, bytes, PAGE_SIZE, 64, phys, length)) {
+            kprintf("NVRM-xnu: host physical allocation rejected: pages=%u contiguous=%u offset=0x%llx length=0x%llx\n",
+                    page_count, (unsigned)hostContiguous, offset, length);
+            md->complete(); md->release(); return NV_ERR_INVALID_ADDRESS;
+        }
+        offset += length;
     }
     nv_xnu_alloc *a = (nv_xnu_alloc *)kern_os_malloc(sizeof *a);
     if (!a) { md->complete(); md->release(); return NV_ERR_NO_MEMORY; }
@@ -1610,8 +1622,15 @@ NV_STATUS NV_API_CALL nv_dma_map_alloc(nv_dma_device_t *dev, NvU64 page_count, N
     const NvU64 bytes = page_count * PAGE_SIZE;
     NvU64 offset = 0;
     const bool pageoff = source.pin && source.pin->pageoff;
-    if (!nv_dma_source_offset(source, va_array, page_count, contig, &offset) ||
-        (pageoff && readOnly) || (!pageoff && !readOnly && !(source.md->getDirection() & kIODirectionIn))) {
+    if (!nv_dma_source_offset(source, va_array, page_count, contig, &offset)) {
+        kprintf("NVRM-xnu: DMA map rejected: CPU source range mismatch, pages=%llu contiguous=%u backing=0x%llx\n",
+                page_count, (unsigned)contig, source.bytes);
+        nv_dma_mapping_destroy(mapping);
+        return NV_ERR_INVALID_ADDRESS;
+    }
+    if ((pageoff && readOnly) || (!pageoff && !readOnly && !(source.md->getDirection() & kIODirectionIn))) {
+        kprintf("NVRM-xnu: DMA map rejected: direction mismatch, pages=%llu readonly=%u pageoff=%u\n",
+                page_count, (unsigned)readOnly, (unsigned)pageoff);
         nv_dma_mapping_destroy(mapping);
         return NV_ERR_INVALID_ADDRESS;
     }
@@ -1651,6 +1670,8 @@ NV_STATUS NV_API_CALL nv_dma_map_alloc(nv_dma_device_t *dev, NvU64 page_count, N
                 nv_dma_accept_segment(addresses, contig, position, bytes, PAGE_SIZE, device->bits,
                                       segment.fIOVMAddr, segment.fLength) && next == position + segment.fLength;
         if (valid) position = next;
+        else kprintf("NVRM-xnu: DMA segment rejected: status=0x%x count=%u offset=0x%llx next=0x%llx pages=%llu contiguous=%u\n",
+                     result, count, position, next, page_count, (unsigned)contig);
     }
     if (valid && position == bytes) {
         IOSimpleLockLock(nv_pm_lock);
