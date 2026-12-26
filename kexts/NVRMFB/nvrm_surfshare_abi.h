@@ -29,6 +29,11 @@ struct NVRMSurfShareEsc {
 #ifdef NVRM_SS_KERNEL_ABI
 #define NVACCEL_SS_FN   "nvSurfVram"
 #define NVRM_SS_FN_PAGEOFF "nvSurfPageoff"
+/* Optional p3 is an offer to transfer the caller's prepare reservation.
+ * ACK: NVRM adopted it after an uncertain completion, so the caller must
+ * not complete it. SAFE: no DMA remains and the caller completes normally. */
+#define NVRM_SS_DMA_LIFETIME_ACK  0x4e4d4441u
+#define NVRM_SS_DMA_LIFETIME_SAFE 0x4e4d4453u
 #define NVRM_SS_FN_RM   "nvSurfShareRm"
 #define NVRM_SS_RM_VERSION 2u
 enum { NVRM_SS_RM_SHARE_KAPI = 5 };

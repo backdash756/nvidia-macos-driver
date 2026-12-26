@@ -6,6 +6,9 @@
 
 #include "nv-xnu.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODMACommand.h>
+#include <IOKit/IOMapper.h>
+#include "nv_dma_segments.h"
 #include <IOKit/IOService.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOLocks.h>
@@ -66,12 +69,33 @@ NvBool NV_API_CALL os_check_access(RsAccessRight accessRight)
     return (accessRight == RS_ACCESS_PERFMON || accessRight == RS_ACCESS_NICE) ? os_is_administrator() : NV_FALSE;
 }
 NvU32  NV_API_CALL os_get_current_process_flags(void) { TRC; return 0; }
-NvBool NV_API_CALL nv_requires_dma_remap(nv_state_t *nv) { TRC; return NV_FALSE; }
+struct nv_dma_device {
+    IOMapper *mapper;
+    NvU32 bits;
+    NvU32 references;
+    bool closing;
+    bool unmapFailed;
+    nv_dma_device *next;
+    void *pageoff;
+};
+static nv_dma_device *nv_dma_devices = NULL;
+static unsigned nv_dma_pageoff_count = 0;
+NvBool NV_API_CALL nv_requires_dma_remap(nv_state_t *nv)
+{
+    return nv && nv->dma_dev && nv->dma_dev->mapper ? NV_TRUE : NV_FALSE;
+}
 static NvU32 nv_xnu_dma_bits = 64;
-void   NV_API_CALL nv_set_dma_address_size(nv_state_t *nv, NvU32 bits) { TRC; nv_xnu_dma_bits = bits; kprintf("NVRM-xnu:   dma address size %u bits\n", bits); }
+void NV_API_CALL nv_set_dma_address_size(nv_state_t *nv, NvU32 bits)
+{
+    TRC;
+    if (bits < PAGE_SHIFT || bits > 64) return;
+    if (nv && nv->dma_dev) nv->dma_dev->bits = bits;
+    nv_xnu_dma_bits = bits;
+    kprintf("NVRM-xnu:   dma address size %u bits\n", bits);
+}
 
 struct nv_xnu_alloc { IOBufferMemoryDescriptor *md; void *va; NvU64 page_size; NvU64 bytes; NvU32 page_count; NvBool contig; NvU32 cache;
-                      NvU64 *ptes; NvU32 nptes; SInt32 kmaps; NvBool freed, pinned; int owner_pid; struct nv_xnu_alloc *prev, *next; };
+                      NvU64 *ptes; NvU32 nptes; SInt32 kmaps; NvU32 dmaps; NvBool freed, pinned; int owner_pid; struct nv_xnu_alloc *prev, *next; };
 static nv_xnu_alloc *nv_xnu_live[512]; static int nv_xnu_live_n = 0;
 extern "C" int nv_xnu_kmap_overlap(NvU64 phys, NvU64 len);
 extern "C" bool nv_xnu_chat(void);
@@ -463,6 +487,112 @@ static void nv_pm_init(void)
     kprintf("NVRM-xnu: PHYSMAP armed, selftest %s\n", nv_pm_selftest);
 }
 static bool nv_pm_ok(void) { return nv_pm_lock && nv_pm_selftest[0] == 'o'; }
+
+bool nv_xnu_dma_attach(nv_state_t *nv, IOPCIDevice *pci)
+{
+    nv_pm_init();
+    if (!nv_pm_lock || !nv || !pci || nv->dma_dev) return false;
+    nv_dma_device *device = (nv_dma_device *)kern_os_malloc(sizeof *device);
+    if (!device) return false;
+    nvx2_memset(device, 0, sizeof *device);
+    device->bits = 64;
+    device->mapper = IOMapper::copyMapperForDevice(pci);
+    if (!device->mapper) {
+        // A declared device domain must resolve. For devices without one,
+        // IODMACommand uses the platform's system mapper.
+        if (pci->getProperty("iommu-parent")) {
+            kern_os_free(device);
+            return false;
+        }
+        IOMapper::checkForSystemMapper();
+        device->mapper = IOMapper::gSystem;
+        if (device->mapper) device->mapper->retain();
+    }
+    IOSimpleLockLock(nv_pm_lock);
+    device->next = nv_dma_devices;
+    nv_dma_devices = device;
+    nv->dma_dev = device;
+    IOSimpleLockUnlock(nv_pm_lock);
+    kprintf("NVRM-xnu: DMA context: %s\n", device->mapper ? "mapped" : "identity");
+    return true;
+}
+
+static void nv_dma_device_destroy(nv_dma_device *device)
+{
+    if (device->mapper) device->mapper->release();
+    kern_os_free(device);
+}
+
+static void nv_dma_device_drop(nv_dma_device *device)
+{
+    IOSimpleLockLock(nv_pm_lock);
+    const bool destroy = --device->references == 0 && device->closing && !device->pageoff;
+    IOSimpleLockUnlock(nv_pm_lock);
+    if (destroy) nv_dma_device_destroy(device);
+}
+
+void nv_xnu_dma_detach(nv_state_t *nv)
+{
+    if (!nv || !nv->dma_dev) return;
+    nv_dma_device *device = nv->dma_dev;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_dma_device **link = &nv_dma_devices;
+    while (*link && *link != device) link = &(*link)->next;
+    if (*link == device) *link = device->next;
+    device->closing = true;
+    const bool pending = device->pageoff != NULL;
+    const bool destroy = !device->references && !pending;
+    nv->dma_dev = NULL;
+    IOSimpleLockUnlock(nv_pm_lock);
+    if (pending) kprintf("NVRM-xnu: page-off quarantine retained at device removal; no completion proof\n");
+    if (destroy) nv_dma_device_destroy(device);
+}
+
+// One in-flight page-off per GPU. The global bound also covers devices
+// that were removed without a confirmed channel shutdown. RM's GPU lock
+// protects the transaction itself; this lock protects its OS context slot.
+void *nv_dma_pageoff_get(nv_state_t *nv)
+{
+    if (!nv || !nv_pm_lock) return NULL;
+    IOSimpleLockLock(nv_pm_lock);
+    void *record = nv->dma_dev ? nv->dma_dev->pageoff : NULL;
+    IOSimpleLockUnlock(nv_pm_lock);
+    return record;
+}
+
+NvBool nv_dma_pageoff_attach(nv_state_t *nv, void *record)
+{
+    if (!nv || !record || !nv_pm_lock) return NV_FALSE;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_dma_device *device = nv->dma_dev;
+    const bool admitted = device && !device->closing && !device->unmapFailed && !device->pageoff && nv_dma_pageoff_count < 4;
+    if (admitted) { device->pageoff = record; nv_dma_pageoff_count++; }
+    IOSimpleLockUnlock(nv_pm_lock);
+    return admitted;
+}
+
+void nv_dma_pageoff_detach(nv_state_t *nv, void *record)
+{
+    if (!nv || !nv_pm_lock) return;
+    IOSimpleLockLock(nv_pm_lock);
+    if (record && nv->dma_dev && nv->dma_dev->pageoff == record) {
+        nv->dma_dev->pageoff = NULL;
+        nv_dma_pageoff_count--;
+    }
+    IOSimpleLockUnlock(nv_pm_lock);
+}
+
+static nv_dma_device *nv_dma_device_acquire(nv_dma_device_t *dev)
+{
+    if (!nv_pm_lock || !dev) return NULL;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_dma_device *device = nv_dma_devices;
+    while (device && device != dev) device = device->next;
+    if (device && device->unmapFailed) device = NULL;
+    if (device) device->references++;
+    IOSimpleLockUnlock(nv_pm_lock);
+    return device;
+}
 static void nv_pm_link(nv_xnu_alloc *a)
 {
     if (!nv_pm_lock) return;
@@ -481,7 +611,7 @@ static bool nv_pm_retire(nv_xnu_alloc *a, bool pinned)
         a->prev = a->next = NULL;
     }
     a->freed = NV_TRUE; if (pinned) a->pinned = NV_TRUE;
-    bool wait = a->kmaps > 0 || a->pinned;
+    bool wait = a->kmaps > 0 || a->dmaps > 0 || a->pinned;
     IOSimpleLockUnlock(nv_pm_lock);
     if (!listed) OSIncrementAtomic64((volatile SInt64 *)&nv_pm_nolist_n);
     return wait;
@@ -513,7 +643,7 @@ extern "C" void nv_pm_alias_drop(void *cookie)
 {
     nv_xnu_alloc *a = (nv_xnu_alloc *)cookie; if (!a || !nv_pm_lock) return;
     IOSimpleLockLock(nv_pm_lock);
-    bool release = (--a->kmaps == 0) && a->freed && !a->pinned;
+    bool release = (--a->kmaps == 0) && !a->dmaps && a->freed && !a->pinned;
     IOSimpleLockUnlock(nv_pm_lock);
     OSDecrementAtomic64((volatile SInt64 *)&nv_pm_alias_live);
     if (release) { OSIncrementAtomic64((volatile SInt64 *)&nv_pm_deferred_rel); nv_pm_note(8, a->ptes ? a->ptes[0] : 0, a->bytes, 0); nv_q_put(a); }
@@ -1219,12 +1349,340 @@ void NV_API_CALL nv_free_kernel_mapping(nv_state_t *nv, void *pAllocPrivate, voi
     if (pPrivate) nv_pm_alias_drop(pPrivate);
 }
 
-NV_STATUS NV_API_CALL nv_dma_map_alloc(nv_dma_device_t *dev, NvU64 page_count, NvU64 *va_array, NvBool contig, NvBool cache_type, void **priv)
+struct nv_xnu_upin {
+    NvU32 magic;
+    IOMemoryDescriptor *md;
+    NvU64 page_count;
+    NvU32 dma_refs;
+    bool unlocked;
+    bool pageoff;
+    bool adopted;
+};
+struct nv_xnu_ureg { nv_xnu_alloc a; nv_xnu_upin *pin; void *import_priv; nv_xnu_ureg *next; };
+static nv_xnu_ureg *nv_dma_registered = NULL;
+static const NvU32 kNvUpinMagic = 0x55504e31u;
+static const NvU64 kNvUpinMaxPages = 1ULL << 20;
+static UInt64 nv_upin_ram_bytes(void);
+static volatile SInt64 nv_upin_live = 0, nv_upin_pages = 0, nv_upin_total = 0;
+
+struct nv_dma_source {
+    IOMemoryDescriptor *md;
+    NvU64 bytes;
+    nv_xnu_alloc *allocation;
+    nv_xnu_upin *pin;
+};
+
+static void nv_dma_pin_destroy(nv_xnu_upin *pin)
 {
-    kprintf("NVRM-xnu: >nv_dma_map_alloc pages=%llu contig=%u first=0x%llx (identity)\n", page_count, contig, va_array ? va_array[0] : 0);
-    *priv = NULL; return NV_OK;
+    // Complete the independently prepared reservation first, then a caller
+    // reservation transferred after a timeout. No DMA command retains it now.
+    pin->md->complete(pin->pageoff ? kIODirectionIn : kIODirectionNone);
+    if (pin->adopted) pin->md->complete(kIODirectionNone);
+    pin->md->release();
+    OSDecrementAtomic64(&nv_upin_live);
+    OSAddAtomic64(-(SInt64)pin->page_count, &nv_upin_pages);
+    kern_os_free(pin);
 }
-NV_STATUS NV_API_CALL nv_dma_unmap_alloc(nv_dma_device_t *dev, NvU64 page_count, NvU64 *va_array, void **priv) { TRC; return NV_OK; }
+
+// Register a borrowed, kernel-provided descriptor for one page-off transaction.
+// A separate prepare reservation survives the caller's own complete().
+void *nv_dma_pageoff_register(IOMemoryDescriptor *md, NvU64 bytes, const NvU64 *pages)
+{
+    if (!md || !pages || !bytes || (bytes & PAGE_MASK) || bytes > md->getLength() ||
+        bytes / PAGE_SIZE > kNvUpinMaxPages || !nv_pm_lock ||
+        (md->getDirection() == kIODirectionOut)) return NULL;
+    const NvU64 count = bytes / PAGE_SIZE;
+    const SInt64 after = OSAddAtomic64((SInt64)count, &nv_upin_pages) + (SInt64)count;
+    if (!nvrm_pin_hard_admit((NvU64)after, nv_upin_ram_bytes(), nvrm_uid_privileged((uint32_t)kauth_getuid()))) {
+        OSAddAtomic64(-(SInt64)count, &nv_upin_pages);
+        OSIncrementAtomic64((volatile SInt64 *)&nv_upin_refused_n);
+        return NULL;
+    }
+    if (md->prepare(kIODirectionIn) != kIOReturnSuccess) {
+        OSAddAtomic64(-(SInt64)count, &nv_upin_pages);
+        return NULL;
+    }
+    // Verify the exact descriptor-relative page array even without an IOMMU.
+    for (NvU64 i = 0; i < bytes / PAGE_SIZE; i++) {
+        IOByteCount length = 0;
+        const NvU64 physical = md->getPhysicalSegment(i * PAGE_SIZE, &length, kIOMemoryMapperNone);
+        if (!physical || physical != pages[i] || (physical & PAGE_MASK) || length < PAGE_SIZE) {
+            md->complete(kIODirectionIn);
+            OSAddAtomic64(-(SInt64)count, &nv_upin_pages);
+            return NULL;
+        }
+    }
+    nv_xnu_upin *pin = (nv_xnu_upin *)kern_os_malloc(sizeof *pin);
+    nv_xnu_ureg *record = (nv_xnu_ureg *)kern_os_malloc(sizeof *record);
+    if (!pin || !record) {
+        if (pin) kern_os_free(pin);
+        if (record) kern_os_free(record);
+        md->complete(kIODirectionIn);
+        OSAddAtomic64(-(SInt64)count, &nv_upin_pages);
+        return NULL;
+    }
+    nvx2_memset(pin, 0, sizeof *pin);
+    nvx2_memset(record, 0, sizeof *record);
+    md->retain();
+    pin->md = md;
+    pin->magic = kNvUpinMagic;
+    pin->page_count = count;
+    pin->pageoff = true;
+    record->pin = pin;
+    record->a.bytes = bytes;
+    OSIncrementAtomic64(&nv_upin_live);
+    IOSimpleLockLock(nv_pm_lock);
+    record->next = nv_dma_registered;
+    nv_dma_registered = record;
+    IOSimpleLockUnlock(nv_pm_lock);
+    return record;
+}
+
+NvBool nv_dma_pageoff_adopt(void *privateData)
+{
+    IOSimpleLockLock(nv_pm_lock);
+    nv_xnu_ureg *record = nv_dma_registered;
+    while (record && record != privateData) record = record->next;
+    const bool valid = record && record->pin->pageoff && !record->pin->unlocked && !record->pin->adopted;
+    if (valid) record->pin->adopted = true;
+    IOSimpleLockUnlock(nv_pm_lock);
+    return valid ? NV_TRUE : NV_FALSE;
+}
+
+void nv_dma_pageoff_release(void *privateData)
+{
+    if (!privateData) return;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_xnu_ureg **link = &nv_dma_registered;
+    while (*link && *link != privateData) link = &(*link)->next;
+    nv_xnu_ureg *record = *link;
+    if (!record) { IOSimpleLockUnlock(nv_pm_lock); return; }
+    *link = record->next;
+    nv_xnu_upin *pin = record->pin;
+    pin->unlocked = true;
+    pin->magic = 0;
+    const bool destroy = !pin->dma_refs;
+    IOSimpleLockUnlock(nv_pm_lock);
+    kern_os_free(record);
+    if (destroy) nv_dma_pin_destroy(pin);
+}
+
+static bool nv_dma_source_acquire(void *privateData, nv_dma_source *source)
+{
+    if (!privateData || !nv_pm_lock) return false;
+    IOSimpleLockLock(nv_pm_lock);
+    for (nv_xnu_alloc *allocation = nv_pm_head; allocation; allocation = allocation->next) {
+        if (allocation == privateData && !allocation->freed) {
+            allocation->dmaps++;
+            *source = {allocation->md, allocation->bytes, allocation, NULL};
+            IOSimpleLockUnlock(nv_pm_lock);
+            return true;
+        }
+    }
+    for (nv_xnu_ureg *record = nv_dma_registered; record; record = record->next) {
+        if (record == privateData && record->pin && !record->pin->unlocked) {
+            record->pin->dma_refs++;
+            *source = {record->pin->md, record->a.bytes, NULL, record->pin};
+            IOSimpleLockUnlock(nv_pm_lock);
+            return true;
+        }
+    }
+    IOSimpleLockUnlock(nv_pm_lock);
+    return false;
+}
+
+static void nv_dma_source_drop(const nv_dma_source &source)
+{
+    IOSimpleLockLock(nv_pm_lock);
+    nv_xnu_alloc *allocation = source.allocation;
+    nv_xnu_upin *pin = source.pin;
+    const bool freeAllocation = allocation && --allocation->dmaps == 0 && allocation->freed && !allocation->kmaps && !allocation->pinned;
+    const bool freePin = pin && --pin->dma_refs == 0 && pin->unlocked;
+    IOSimpleLockUnlock(nv_pm_lock);
+    if (freeAllocation) nv_q_put(allocation);
+    if (freePin) nv_dma_pin_destroy(pin);
+}
+
+struct nv_dma_mapping {
+    nv_dma_device *device;
+    nv_dma_source source;
+    IOMemoryDescriptor *view;
+    IODMACommand *command;
+    bool prepared;
+    bool published;
+    nv_dma_mapping *next;
+};
+static nv_dma_mapping *nv_dma_mappings = NULL;
+static nv_dma_mapping *nv_dma_failed_mappings = NULL;
+
+static bool nv_dma_mapping_destroy(nv_dma_mapping *mapping)
+{
+    if (mapping->command) {
+        IOReturn result = kIOReturnSuccess;
+        // prepare() can acquire active state before reporting a later error.
+        // Balance that state even when the map was never published to RM.
+        if (mapping->prepared || mapping->command->getPreparedOffsetAndLength(NULL, NULL) == kIOReturnSuccess)
+            result = mapping->command->complete(true, mapping->published);
+        if (result == kIOReturnSuccess) result = mapping->command->clearMemoryDescriptor(false);
+        if (result != kIOReturnSuccess) {
+            // XNU may have dropped its bookkeeping even if mapper unmap
+            // failed. Do not retry blindly, return the pages, or issue new
+            // DMA mappings from this context. Keep all existing references.
+            IOSimpleLockLock(nv_pm_lock);
+            mapping->device->unmapFailed = true;
+            mapping->next = nv_dma_failed_mappings;
+            nv_dma_failed_mappings = mapping;
+            IOSimpleLockUnlock(nv_pm_lock);
+            kprintf("NVRM-xnu: DMA unmap not confirmed (0x%x); retained backing and closed DMA admission\n", result);
+            return false;
+        }
+        mapping->command->release();
+    }
+    if (mapping->view) mapping->view->release();
+    nv_dma_source_drop(mapping->source);
+    nv_dma_device_drop(mapping->device);
+    kern_os_free(mapping);
+    return true;
+}
+
+// Validate that the requested address array describes a logical subrange of
+// the original, still prepared descriptor. Physical addresses alone never
+// confer authority to create a device mapping.
+static bool nv_dma_source_offset(const nv_dma_source &source, const NvU64 *pages,
+                                 NvU64 count, bool contiguous, NvU64 *offset)
+{
+    const NvU64 bytes = count * PAGE_SIZE;
+    if (bytes > source.bytes || (pages[0] & PAGE_MASK)) return false;
+    for (NvU64 start = 0; start <= source.bytes - bytes; start += PAGE_SIZE) {
+        IOByteCount length = 0;
+        const NvU64 physical = source.md->getPhysicalSegment(start, &length, kIOMemoryMapperNone);
+        if (physical != pages[0] || length < PAGE_SIZE) continue;
+        bool match = true;
+        for (NvU64 i = 0; i < count; i++) {
+            const NvU64 expected = contiguous ? pages[0] + i * PAGE_SIZE : pages[i];
+            if ((expected & PAGE_MASK) || (contiguous && expected < pages[0])) { match = false; break; }
+            const NvU64 actual = source.md->getPhysicalSegment(start + i * PAGE_SIZE, &length, kIOMemoryMapperNone);
+            if (actual != expected || length < PAGE_SIZE) { match = false; break; }
+        }
+        if (match) { *offset = start; return true; }
+    }
+    return false;
+}
+
+NV_STATUS NV_API_CALL nv_dma_map_alloc(nv_dma_device_t *dev, NvU64 page_count, NvU64 *va_array,
+                                       NvBool contig, NvBool readOnly, void **priv)
+{
+    if (!priv || !va_array || !nv_dma_page_count_valid(page_count, PAGE_SIZE)) return NV_ERR_INVALID_ARGUMENT;
+    nv_dma_device *device = nv_dma_device_acquire(dev);
+    if (!device) {
+        // Legacy callers may provide no OS DMA device when all DMA is direct.
+        // A missing or foreign device in a remapped configuration is an error.
+        bool direct = !dev && !IOMapper::gSystem;
+        if (nv_pm_lock) {
+            IOSimpleLockLock(nv_pm_lock);
+            for (nv_dma_device *item = nv_dma_devices; item; item = item->next)
+                if (item->mapper) direct = false;
+            IOSimpleLockUnlock(nv_pm_lock);
+        }
+        if (!direct) return NV_ERR_NOT_SUPPORTED;
+        *priv = NULL;
+        return NV_OK;
+    }
+    if (!device->mapper) {
+        nv_dma_device_drop(device);
+        *priv = NULL;
+        return NV_OK;
+    }
+    nv_dma_source source = {};
+    if (!nv_dma_source_acquire(*priv, &source)) {
+        nv_dma_device_drop(device);
+        return NV_ERR_INVALID_ARGUMENT;
+    }
+    nv_dma_mapping *mapping = (nv_dma_mapping *)kern_os_malloc(sizeof *mapping);
+    if (!mapping) {
+        nv_dma_source_drop(source);
+        nv_dma_device_drop(device);
+        return NV_ERR_NO_MEMORY;
+    }
+    nvx2_memset(mapping, 0, sizeof *mapping);
+    mapping->device = device;
+    mapping->source = source;
+    const NvU64 bytes = page_count * PAGE_SIZE;
+    NvU64 offset = 0;
+    const bool pageoff = source.pin && source.pin->pageoff;
+    if (!nv_dma_source_offset(source, va_array, page_count, contig, &offset) ||
+        (pageoff && readOnly) || (!pageoff && !readOnly && !(source.md->getDirection() & kIODirectionIn))) {
+        nv_dma_mapping_destroy(mapping);
+        return NV_ERR_INVALID_ADDRESS;
+    }
+    const IODirection direction = pageoff ? kIODirectionIn : (readOnly ? kIODirectionOut : kIODirectionInOut);
+    if (offset == 0 && bytes == source.md->getLength() && direction == source.md->getDirection()) {
+        mapping->view = source.md;
+        mapping->view->retain();
+    } else {
+        mapping->view = IOSubMemoryDescriptor::withSubRange(source.md, offset, bytes, direction);
+    }
+    if (!mapping->view) { nv_dma_mapping_destroy(mapping); return NV_ERR_NO_MEMORY; }
+    mapping->command = IODMACommand::withSpecification(kIODMACommandOutputHost64, (UInt8)device->bits,
+                                0, IODMACommand::kMapped, bytes, PAGE_SIZE, device->mapper, NULL);
+    if (!mapping->command) { nv_dma_mapping_destroy(mapping); return NV_ERR_NO_MEMORY; }
+    IOReturn result = mapping->command->setMemoryDescriptor(mapping->view, false);
+    if (result == kIOReturnSuccess) result = mapping->command->prepare(0, bytes);
+    if (result != kIOReturnSuccess) { nv_dma_mapping_destroy(mapping); return NV_ERR_OPERATING_SYSTEM; }
+    mapping->prepared = true;
+    // RM shares CPU/GPU-visible memory throughout the allocation lifetime.
+    // A replacement backing which is synchronized only on complete cannot
+    // implement that contract.
+    if (mapping->command->getIOMemoryDescriptor() != mapping->view) {
+        nv_dma_mapping_destroy(mapping);
+        return NV_ERR_NOT_SUPPORTED;
+    }
+    const NvU64 outputs = contig ? 1 : page_count;
+    NvU64 *addresses = (NvU64 *)kern_os_malloc((size_t)outputs * sizeof(NvU64));
+    if (!addresses) { nv_dma_mapping_destroy(mapping); return NV_ERR_NO_MEMORY; }
+    NvU64 position = 0;
+    bool valid = true;
+    while (position < bytes && valid) {
+        IODMACommand::Segment64 segment;
+        UInt32 count = 1;
+        UInt64 next = position;
+        result = mapping->command->gen64IOVMSegments(&next, &segment, &count);
+        valid = result == kIOReturnSuccess && count == 1 &&
+                nv_dma_accept_segment(addresses, contig, position, bytes, PAGE_SIZE, device->bits,
+                                      segment.fIOVMAddr, segment.fLength) && next == position + segment.fLength;
+        if (valid) position = next;
+    }
+    if (valid && position == bytes) {
+        IOSimpleLockLock(nv_pm_lock);
+        mapping->published = true;
+        mapping->next = nv_dma_mappings;
+        nv_dma_mappings = mapping;
+        IOSimpleLockUnlock(nv_pm_lock);
+        nvx2_memcpy(va_array, addresses, (size_t)outputs * sizeof(NvU64));
+        *priv = mapping;
+    }
+    kern_os_free(addresses);
+    if (!valid || position != bytes) { nv_dma_mapping_destroy(mapping); return NV_ERR_INVALID_ADDRESS; }
+    return NV_OK;
+}
+
+NV_STATUS NV_API_CALL nv_dma_unmap_alloc(nv_dma_device_t *dev, NvU64 page_count, NvU64 *va_array, void **priv)
+{
+    if (!priv || !*priv) return NV_OK;
+    if (!nv_pm_lock) return NV_ERR_INVALID_STATE;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_dma_mapping **link = &nv_dma_mappings;
+    while (*link && *link != *priv) link = &(*link)->next;
+    nv_dma_mapping *mapping = *link;
+    if (!mapping || mapping->device != dev) {
+        IOSimpleLockUnlock(nv_pm_lock);
+        return NV_ERR_INVALID_ARGUMENT;
+    }
+    *link = mapping->next;
+    IOSimpleLockUnlock(nv_pm_lock);
+    *priv = NULL;
+    return nv_dma_mapping_destroy(mapping) ? NV_OK : NV_ERR_OPERATING_SYSTEM;
+}
 
 // What we shipped, by name. The card verifies the signature on a GSP image itself, so this is not an
 // authorisation check; it is how the driver notices that the image on disk is not the one the package
@@ -1826,11 +2284,7 @@ nv_state_t *NV_API_CALL nv_get_ctl_state(void)
     return &nv_xnu_ctl_state;
 }
 
-struct nv_xnu_upin { NvU32 magic; IOMemoryDescriptor *md; NvU64 page_count; };
-struct nv_xnu_ureg { nv_xnu_alloc a; nv_xnu_upin *pin; void *import_priv; };
-static const NvU32 kNvUpinMagic = 0x55504e31u;
-static volatile SInt64 nv_upin_live = 0, nv_upin_pages = 0, nv_upin_total = 0;
-static const NvU64 kNvUpinMaxPages = 1ULL << 20;
+
 // The most pages all clients may hold pinned together (a quarter of RAM, at least 1 GiB; see nvrm_caller_policy.h).
 // Unprivileged callers may use three quarters of it. A pin over the cap is logged and allowed; boot-arg nvrmpincap=1 refuses it.
 extern "C" int sysctlbyname(const char *, void *, size_t *, void *, size_t);
@@ -1855,6 +2309,8 @@ static bool nv_upin_enforce(void)
 NV_STATUS NV_API_CALL os_lock_user_pages(void *address, NvU64 page_count, void **page_array, NvU32 flags)
 {
     if (!address || !page_count || !page_array || ((uintptr_t)address & PAGE_MASK)) return NV_ERR_INVALID_ARGUMENT;
+    nv_pm_init();
+    if (!nv_pm_lock) return NV_ERR_NO_MEMORY;
     if (page_count > kNvUpinMaxPages) return NV_ERR_INVALID_LIMIT;
     {
         const NvU64 cap = nv_upin_cap_pages();
@@ -1895,6 +2351,7 @@ NV_STATUS NV_API_CALL os_lock_user_pages(void *address, NvU64 page_count, void *
     }
     nv_xnu_upin *p = (nv_xnu_upin *)kern_os_malloc(sizeof *p);
     if (!p) { md->complete(); md->release(); OSAddAtomic64(-(SInt64)page_count, &nv_upin_pages); return NV_ERR_NO_MEMORY; }
+    nvx2_memset(p, 0, sizeof *p);
     p->magic = kNvUpinMagic; p->md = md; p->page_count = page_count;
     *page_array = p;
     OSIncrementAtomic64(&nv_upin_live);   // nv_upin_pages was counted by the reservation above
@@ -1930,6 +2387,11 @@ NV_STATUS NV_API_CALL nv_register_user_pages(nv_state_t *nv, NvU64 page_count, N
     nvx2_memset(r, 0, sizeof *r);
     r->a.bytes = page_count * PAGE_SIZE; r->a.page_count = (NvU32)page_count; r->a.page_size = PAGE_SIZE; r->a.cache = NV_MEMORY_CACHED;
     r->pin = p; r->import_priv = import_priv;
+    if (!nv_pm_lock) { kern_os_free(r); return NV_ERR_NO_MEMORY; }
+    IOSimpleLockLock(nv_pm_lock);
+    r->next = nv_dma_registered;
+    nv_dma_registered = r;
+    IOSimpleLockUnlock(nv_pm_lock);
     *priv_data = r;
     return NV_OK;
 }
@@ -1939,6 +2401,11 @@ void NV_API_CALL nv_unregister_user_pages(nv_state_t *nv, NvU64 page_count, void
     if (!priv_data || !*priv_data) return;
     nv_xnu_ureg *r = (nv_xnu_ureg *)*priv_data;
     nv_xnu_upin *p = r->pin;
+    IOSimpleLockLock(nv_pm_lock);
+    nv_xnu_ureg **link = &nv_dma_registered;
+    while (*link && *link != r) link = &(*link)->next;
+    if (*link == r) *link = r->next;
+    IOSimpleLockUnlock(nv_pm_lock);
     if (import_priv) *import_priv = r->import_priv;
     *priv_data = p;
     kern_os_free(r);
@@ -1951,10 +2418,14 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(NvU64 page_count, void *page_array, N
         kprintf("NVRM-xnu: os_unlock_user_pages(%llu pages) got %p which is not a pin — NOT unpinned\n", page_count, page_array);
         return NV_ERR_INVALID_ARGUMENT;
     }
+    IOSimpleLockLock(nv_pm_lock);
     p->magic = 0;
-    p->md->complete(); p->md->release();
-    OSDecrementAtomic64(&nv_upin_live); OSAddAtomic64(-(SInt64)p->page_count, &nv_upin_pages);
-    kern_os_free(p);
+    p->unlocked = true;
+    const bool destroy = !p->dma_refs;
+    IOSimpleLockUnlock(nv_pm_lock);
+    // RM can release its CPU pin before destroying its IOVA object. Keep
+    // both the descriptor and the page reservation until DMA has completed.
+    if (destroy) nv_dma_pin_destroy(p);
     return NV_OK;
 }
 
