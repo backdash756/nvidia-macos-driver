@@ -1,0 +1,60 @@
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/ce_utils.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/ce_utils.c
+@@ -34,6 +34,10 @@
+ #include "core/prelude.h"
+ #include "core/locks.h"
+ #include "gpu/mem_mgr/ce_utils.h"
++#if defined(NV_DARWIN)
++extern void nvrm_pageoff_ce_retiring(CeUtils *ce);
++extern void nvrm_pageoff_ce_retired(CeUtils *ce);
++#endif
+ #include "kernel/gpu/mem_mgr/ce_utils_sizes.h"
+ #include "vgpu/rpc_headers.h"
+ #include "gpu/device/device.h"
+@@ -433,6 +437,9 @@
+
+     // process all callbacks while CeUtils is fully functional
+     _ceutilsProcessCompletionCallbacks(pCeUtils);
++#if defined(NV_DARWIN)
++    nvrm_pageoff_ce_retiring(pCeUtils);
++#endif
+     portSyncSpinlockAcquire(pCeUtils->pCallbackLock);
+     NV_ASSERT(listCount(&pCeUtils->completionCallbacks) == 0);
+     portSyncSpinlockRelease(pCeUtils->pCallbackLock);
+@@ -486,6 +493,9 @@
+
+     // Resource server makes sure no leak can occur
+     pRmApi->Free(pRmApi, pChannel->hClient, pChannel->hClient);
++#if defined(NV_DARWIN)
++    nvrm_pageoff_ce_retired(pCeUtils);
++#endif
+     portMemFree(pChannel);
+
+     // only destroy the callbacks infra once the event is destroyed
+--- a/src/nvidia/src/kernel/gpu/fifo/kernel_channel.c
++++ b/src/nvidia/src/kernel/gpu/fifo/kernel_channel.c
+@@ -1207,6 +1207,10 @@
+     return status;
+ }
+
++#if defined(NV_DARWIN)
++extern void nvrm_pageoff_channel_release_report(OBJGPU *gpu, NvHandle client, NvHandle channel, NvBool confirmed);
++#endif
++
+ void
+ kchannelDestruct_IMPL
+ (
+@@ -1297,6 +1301,13 @@
+                        RES_GET_HANDLE(pKernelChannel),
+                        status);
+     }
++#if defined(NV_DARWIN)
++    // Only successful physical firmware resource release is a terminal proof.
++    // The local destructor continues even after a failed RPC; report that
++    // distinction before the channel identity can be reused.
++    nvrm_pageoff_channel_release_report(pGpu, hClient, RES_GET_HANDLE(pKernelChannel),
++                                         IS_GSP_CLIENT(pGpu) && status == NV_OK);
++#endif
+
+     {
+         KernelGraphicsContext *pKernelGraphicsContext;

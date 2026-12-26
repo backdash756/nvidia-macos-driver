@@ -49,7 +49,8 @@ static bool nvrm_kernel_supported(void) { return version_major == 24 || version_
 #define NVRM_SS_KERNEL_ABI 1
 #include "nvrm_surfshare_abi.h"
 extern "C" int nvrm_surfshare_rm(struct NVRMSurfShareRm *);
-extern "C" int nvrm_surfshare_pageoff(struct NVRMSurfPageoff *, void *nv);
+extern "C" int nvrm_surfshare_pageoff(struct NVRMSurfPageoff *, void *nv, void *descriptor, void *lifetimeAck);
+extern "C" NvBool nvrm_pageoff_poll(nv_state_t *nv);
 extern "C" task_t current_task(void);
 extern "C" int nvrm_gpuva_alloc(struct NVRMGpuVaRequest *);
 extern "C" int nvrm_gpuva_map(struct NVRMGpuVaRequest *);
@@ -232,6 +233,15 @@ private:
     nv_state_t   fNv = {};
     bool         fPrivateState = false;
     bool         fAdapter = false;
+    IOLock      *fPageoffLock = nullptr;
+    unsigned     fPageoffUsers = 0;
+    bool         fPageoffWorker = false;
+    bool         fPageoffRequested = false;
+    bool pageoffEnter();
+    void pageoffExit();
+    void pageoffDrain();
+    void schedulePageoffPoll();
+    static void pageoffPoll(void *p0, wait_result_t w);
     IOLock      *fUtilizationLock = nullptr;
     void        *fUtilizationState = nullptr;
     bool         fUtilizationStopping = false;
@@ -833,6 +843,7 @@ bool NVRM::startGPU(IOService *provider)
     if (!fPCI) return false;
     // An unavailable telemetry lock disables this optional interface, not the GPU.
     fUtilizationLock = IOLockAlloc();
+    fPageoffLock = IOLockAlloc();
     fHdaMsiLock = IOLockAlloc();
     fHdaInterestLock = IOLockAlloc();
     gNVRMTab.add(this, nvrmMultiGpu(), provider->getProperty("nullmoth-auto-primary") == kOSBooleanTrue);
@@ -869,6 +880,7 @@ bool NVRM::startGPU(IOService *provider)
     nv->subsystem_vendor   = fPCI->configRead16(0x2C);
     nv->subsystem_id       = fPCI->configRead16(0x2E);
     nv->handle = os_pci_init_handle(0, bus, dev, fn, NULL, NULL);
+    if (!nv_xnu_dma_attach(nv, fPCI)) { LOG("DMA context initialization failed"); return false; }
     nv->regs = &nv->bars[NV_GPU_BAR_INDEX_REGS];
     nv->fb   = &nv->bars[NV_GPU_BAR_INDEX_FB];
     snapshotBootScreen();
@@ -2145,6 +2157,82 @@ void NVRM::interruptOccurred(IOInterruptEventSource *src, int count)
     if (handled && needBottomHalf) rm_isr_bh(NULL, &fNv);
 }
 
+// Gate page-off separately from the other RM clients. The PM gate protects
+// normal sleep; stop and a timed-out PM drain must also wait for this
+// transaction to leave RM before destroying its GPU state.
+bool NVRM::pageoffEnter()
+{
+    if (!fPageoffLock) return false;
+    IOLockLock(fPageoffLock);
+    const bool ready = !fStopWatch && fAdapter && OSAddAtomic(0, &fGpuPm) == kGpuPmRunning;
+    if (ready) fPageoffUsers++;
+    IOLockUnlock(fPageoffLock);
+    return ready;
+}
+
+void NVRM::pageoffExit()
+{
+    IOLockLock(fPageoffLock);
+    if (--fPageoffUsers == 0) IOLockWakeup(fPageoffLock, &fPageoffUsers, false);
+    IOLockUnlock(fPageoffLock);
+}
+
+void NVRM::pageoffDrain()
+{
+    if (!fPageoffLock) return;
+    IOLockLock(fPageoffLock);
+    while (fPageoffUsers) IOLockSleep(fPageoffLock, &fPageoffUsers, THREAD_UNINT);
+    IOLockUnlock(fPageoffLock);
+}
+
+void NVRM::schedulePageoffPoll()
+{
+    IOLockLock(fPageoffLock);
+    if (fStopWatch) { IOLockUnlock(fPageoffLock); return; }
+    fPageoffRequested = true;
+    if (fPageoffWorker) { IOLockUnlock(fPageoffLock); return; }
+    fPageoffWorker = true;
+    retain();
+    thread_t thread = THREAD_NULL;
+    if (kernel_thread_start(&NVRM::pageoffPoll, this, &thread) != KERN_SUCCESS) {
+        fPageoffWorker = false;
+        IOLockUnlock(fPageoffLock);
+        release();
+        return;
+    }
+    IOLockUnlock(fPageoffLock);
+    thread_deallocate(thread);
+}
+
+void NVRM::pageoffPoll(void *p0, wait_result_t)
+{
+    NVRM *self = static_cast<NVRM *>(p0);
+    for (;;) {
+        IOLockLock(self->fPageoffLock);
+        self->fPageoffRequested = false;
+        const bool stopping = self->fStopWatch;
+        IOLockUnlock(self->fPageoffLock);
+        bool pending = false;
+        int counted = 0;
+        if (!stopping && nv_xnu_pm_try_enter(&counted)) {
+            if (self->pageoffEnter()) {
+                pending = nvrm_pageoff_poll(&self->fNv);
+                self->pageoffExit();
+            }
+            nv_xnu_pm_exit(counted);
+        }
+        IOLockLock(self->fPageoffLock);
+        const bool done = self->fStopWatch || (!pending && !self->fPageoffRequested);
+        if (done) self->fPageoffWorker = false;
+        IOLockUnlock(self->fPageoffLock);
+        if (done) break;
+        // Do not monopolize the RM locks while recovering a stuck CE.
+        IOSleep(1000);
+    }
+    self->release();
+    thread_terminate(current_thread());
+}
+
 void NVRM::stop(IOService *provider)
 {
     stopHdaMsiInterest();
@@ -2152,6 +2240,7 @@ void NVRM::stop(IOService *provider)
     // End the late-arm watcher before the adapter goes: it polls every 100 ms for the flag, but may be inside an arming
     // (about 15 s at most), so the wait is bounded at 20 s and says so if the thread is still there.
     OSCompareAndSwap(0, 1, &fStopWatch);
+    pageoffDrain();
     for (int i = 0; i < 400 && fWatchRunning; i++) IOSleep(50);
     if (fWatchRunning) LOG("stop: the late-arm watcher did not end within 20 s; continuing (it holds a retain and checks the flag)");
     // Keep the lock until free(): another service can retain this object and
@@ -2205,6 +2294,7 @@ void NVRM::shutdownFull(void *p0, wait_result_t)
     nvkms_xnu_suspend(s->fNv.gpu_id);
     const int busy = nv_xnu_pm_close(3000);
     if (busy) LOG("shutdown: %d RM call(s) still running after 3 s", busy);
+    s->pageoffDrain();
     rm_stop_user_channels(NULL, &s->fNv);
     if (s->fAdapter) { rm_shutdown_adapter(NULL, &s->fNv); s->fAdapter = false; }
     OSCompareAndSwap(0, 1, &s->fShutdownDone);
@@ -2338,6 +2428,8 @@ void NVRM::publishBarFacts()
 
 void NVRM::free()
 {
+    nv_xnu_dma_detach(&fNv);
+    if (fPageoffLock) { IOLockFree(fPageoffLock); fPageoffLock = nullptr; }
     if (fUtilizationLock) { IOLockFree(fUtilizationLock); fUtilizationLock = nullptr; }
     if (fHdaMsiLock) { IOLockFree(fHdaMsiLock); fHdaMsiLock = nullptr; }
     if (fHdaInterestLock) { IOLockFree(fHdaInterestLock); fHdaInterestLock = nullptr; }
@@ -2627,6 +2719,7 @@ void NVRM::gpuSuspend()
     nvkms_xnu_suspend(fNv.gpu_id);
     const int busy = nv_xnu_pm_close(10000);
     if (busy) LOG("sleep #%u: %d RM call(s) still running after 10 s - suspending anyway", fPmCycles, busy);
+    pageoffDrain();
     // nv_preempt_user_channels(): with every VRAM allocation preserved, user channels must be idle and stopped
     // while their memory is copied out, and restarted once it is back.
     NV_STATUS cst = rm_stop_user_channels(NULL, &fNv);
@@ -2984,6 +3077,7 @@ IOReturn NVRM::callPlatformFunction(const OSSymbol *fn, bool wait, void *p1, voi
         return kIOReturnSuccess;
     }
     if (fn && p1) {
+        if (fn->isEqualTo(NVRM_SS_FN_PAGEOFF) && fStopWatch) return kIOReturnNotReady;
         const bool rmCall = fn->isEqualTo(NVRM_GPUVA_FN_ALLOC) || fn->isEqualTo(NVRM_GPUVA_FN_MAP) || fn->isEqualTo(NVRM_GPUVA_FN_FREE)
                          || fn->isEqualTo(NVRM_SS_FN_RM) || fn->isEqualTo(NVRM_SS_FN_PAGEOFF);
         NvXnuPmUse pmUse(rmCall);
@@ -2996,8 +3090,14 @@ IOReturn NVRM::callPlatformFunction(const OSSymbol *fn, bool wait, void *p1, voi
             return nvrm_gpuva_free(g)  ? kIOReturnIOError : kIOReturnSuccess;
         if (fn->isEqualTo(NVRM_SS_FN_RM))
             return nvrm_surfshare_rm((struct NVRMSurfShareRm *)p1) ? kIOReturnIOError : kIOReturnSuccess;
-        if (fn->isEqualTo(NVRM_SS_FN_PAGEOFF))
-            return nvrm_surfshare_pageoff((struct NVRMSurfPageoff *)p1, &fNv) ? kIOReturnIOError : kIOReturnSuccess;
+        if (fn->isEqualTo(NVRM_SS_FN_PAGEOFF)) {
+            if (!pageoffEnter()) return kIOReturnNotReady;
+            NVRMSurfPageoff *request = (NVRMSurfPageoff *)p1;
+            const int result = nvrm_surfshare_pageoff(request, &fNv, p2, p3);
+            if (request->status == NV_ERR_TIMEOUT) schedulePageoffPoll();
+            pageoffExit();
+            return result ? kIOReturnIOError : kIOReturnSuccess;
+        }
     }
     if (fn && fn->isEqualTo(NVRM_DISPLAY_PTRS_FN)) {
         NVRMDisplayPointers *ptrs = (NVRMDisplayPointers *)p1;

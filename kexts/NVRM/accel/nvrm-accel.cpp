@@ -2381,7 +2381,8 @@ void NVResource::pageoff(IOAccelEvent *ev, bool a1, bool *out, unsigned long lon
             q.pages = spa; q.pageCount = pages; q.length = len;
             IOService *nvrm = nvAccelNVRM(fAccel);
             const OSSymbol *sym = OSSymbol::withCStringNoCopy(NVRM_SS_FN_PAGEOFF);
-            if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &q, nullptr, nullptr, nullptr);
+            unsigned lifetimeAck = 0;
+            if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &q, sb, &lifetimeAck, nullptr);
             if (sym) sym->release();
             st = q.status; usec = q.usec;
             if (st == 0) {
@@ -2394,6 +2395,8 @@ void NVResource::pageoff(IOAccelEvent *ev, bool a1, bool *out, unsigned long lon
             } else if (st == 0x65u) {
                 ALOG("surfvram pageoff: CE copy TIMED OUT into the staging buffer -- abandoning it (%llu B)", (unsigned long long)sb->getLength());
                 gNVSVStageBuf = nullptr;
+                if (lifetimeAck == NVRM_SS_DMA_LIFETIME_ACK) sb->release();
+                else if (lifetimeAck == NVRM_SS_DMA_LIFETIME_SAFE) { sb->complete(); sb->release(); }
             }
             staged = true;
             IOFree(spa, pages * sizeof *spa);
@@ -2415,10 +2418,11 @@ void NVResource::pageoff(IOAccelEvent *ev, bool a1, bool *out, unsigned long lon
             q.pages = pa; q.pageCount = pages; q.length = len;
             IOService *nvrm = nvAccelNVRM(fAccel);
             const OSSymbol *sym = OSSymbol::withCStringNoCopy(NVRM_SS_FN_PAGEOFF);
-            if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &q, nullptr, nullptr, nullptr);
+            unsigned lifetimeAck = 0;
+            if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &q, md, &lifetimeAck, nullptr);
             if (sym) sym->release();
             st = q.status; usec = q.usec; ok = st == 0;
-            if (st == 0x65u) mayUnwire = false;
+            if (st == 0x65u && lifetimeAck != NVRM_SS_DMA_LIFETIME_SAFE) mayUnwire = false;
         }
         IOFree(pa, pages * sizeof *pa);
     }
@@ -2903,6 +2907,7 @@ static void nvAccelHybridHome(IOService *fb, unsigned head)
 // given back by this function itself (nvFamLock / nvFamUnlock), so no lock-owner bookkeeping is needed, as there is for a
 // page-off that the family calls with the lock already held.
 struct NVHyDmaCtx {
+    IOMemoryDescriptor *dmaDescriptor = nullptr;
     NVDisplayPipe *pipe; IOService *fb; IOSurface *s; const OSSymbol *sym; NVResource *res; NVVidMemory *vm; NVRMRmHandles h;
     NMHybridReq q; unsigned long long len; unsigned id; void *cache; NVAccel *accel;
 };
@@ -2930,6 +2935,7 @@ static int hyDmaLockLookup(void *c)
 static void hyDmaUnlock(void *c)
 {
     NVHyDmaCtx *x = (NVHyDmaCtx *)c;
+    if (x->dmaDescriptor) { x->dmaDescriptor->release(); x->dmaDescriptor = nullptr; }
     if (x->cache) { ((OSObject *)x->cache)->release(); x->cache = nullptr; }
     nvFamUnlock(x->accel);
 }
@@ -2938,7 +2944,7 @@ static int hyDmaAcquire(void *c, int *idx)
     NVHyDmaCtx *x = (NVHyDmaCtx *)c;
     nvSVZero(&x->q, sizeof x->q);
     x->q.version = NMH_ABI_VERSION; x->q.op = NMH_OP_ACQUIRE; x->q.flags = NMH_REQ_DEVICE_WRITES;
-    IOReturn rr = x->fb->callPlatformFunction(x->sym, false, &x->q, nullptr, nullptr, nullptr);
+    IOReturn rr = x->fb->callPlatformFunction(x->sym, false, &x->q, &x->dmaDescriptor, nullptr, nullptr);
     if (rr != kIOReturnSuccess || !x->q.pages || !x->q.npages || (unsigned long long)x->q.npages * 4096 < x->len) return -1;
     *idx = x->q.slot;
     return 0;
@@ -2951,7 +2957,7 @@ static int hyDmaCopy(void *c, int idx)
     p.pages = x->q.pages; p.pageCount = (x->len + 4095) >> 12; p.length = x->len;
     IOService *nvrm = nvAccelNVRM(x->pipe->fAccel);
     const OSSymbol *sym = OSSymbol::withCStringNoCopy(NVRM_SS_FN_PAGEOFF);
-    if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &p, nullptr, nullptr, nullptr);
+    if (nvrm && sym) nvrm->callPlatformFunction(sym, false, &p, x->dmaDescriptor, nullptr, nullptr);
     if (sym) sym->release();
     if (p.status == 0) return 0;
     if (p.status == 0x65u) { OSAddAtomic64(1, &gCntHyDmaTimeout); return 2; }

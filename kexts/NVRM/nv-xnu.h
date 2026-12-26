@@ -41,6 +41,8 @@ struct nv_xnu_pci_slot {
 extern "C" {
 void nv_xnu_register_pci(IOPCIDevice *pci, NvU32 domain, NvU8 bus, NvU8 slot, NvU8 function);
 void nv_xnu_register_all_pci(void);
+bool nv_xnu_dma_attach(nv_state_t *nv, IOPCIDevice *pci);
+void nv_xnu_dma_detach(nv_state_t *nv);
 NvBool nvkms_xnu_backlight(NvBool set, NvU32 *percent);   // os-nvkms-xnu.cpp: laptop panel brightness
 void *kern_os_malloc(size_t size);
 void  kern_os_free(void *addr);

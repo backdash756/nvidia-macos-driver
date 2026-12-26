@@ -856,7 +856,7 @@ bool NMIntelFB::ownSetup()
     if (nmh_pages_for(fRowBytes, fHeight) * NMH_PAGE != fRing.slot_bytes) { IFBLOG("hybrid: owned buffers unavailable: ring slots were sized for another pitch"); return false; }
     const uint64_t pages = fRing.slot_bytes / NMH_PAGE;
     for (int i = 0; i < NMH_OWN_BUFS; i++) {
-        IOBufferMemoryDescriptor *b = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, kIODirectionInOut, (mach_vm_size_t)fRing.slot_bytes, 0xFFFFFFFFFFFFF000ull);
+        IOBufferMemoryDescriptor *b = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, kIODirectionInOut | kIOMemoryThreadSafe, (mach_vm_size_t)fRing.slot_bytes, 0xFFFFFFFFFFFFF000ull);
         if (!b || b->prepare() != kIOReturnSuccess) { OSSafeReleaseNULL(b); ownRelease(); IFBLOG("hybrid: owned buffers unavailable: allocation failed"); return false; }
         bzero(b->getBytesNoCopy(), b->getLength());
         fOwnMd[i] = b;
@@ -1295,7 +1295,16 @@ IOReturn NMIntelFB::callPlatformFunction(const OSSymbol *fn, bool wait, void *p1
     if (fn && fn->isEqualTo(NMH_FN_IMPORT)) {
         NMHybridReq *q = (NMHybridReq *)p1;
         if (!q || q->version != NMH_ABI_VERSION) return kIOReturnBadArgument;
-        return hybridImport(q);
+        IOReturn status = hybridImport(q);
+        if (p2 && q->op == NMH_OP_ACQUIRE && (q->flags & NMH_REQ_DEVICE_WRITES)) {
+            IOMemoryDescriptor **out = (IOMemoryDescriptor **)p2;
+            *out = nullptr;
+            if (status == kIOReturnSuccess && q->slot >= 0 && q->slot < NMH_OWN_BUFS && fOwnMd[q->slot]) {
+                *out = fOwnMd[q->slot];
+                (*out)->retain();
+            }
+        }
+        return status;
     }
     if (fn && fn->isEqualTo(NVRM_VRAM_FN_SCANOUT)) {
         NVRMVramRequest *r = (NVRMVramRequest *)p1;

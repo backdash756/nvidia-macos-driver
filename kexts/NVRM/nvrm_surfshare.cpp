@@ -49,10 +49,12 @@ SYSCTL_QUAD(_debug, OID_AUTO, nvrm_pageoff_coalesced, CTLFLAG_RD | CTLFLAG_LOCKE
 SYSCTL_QUAD(_debug, OID_AUTO, nvrm_pageoff_perpage, CTLFLAG_RD | CTLFLAG_LOCKED, (long long *)&nvrm_pageoff_perpage, "page-offs copied per 4 KB page");
 static volatile SInt32 gSsSysctl = 0;
 extern "C" NV_STATUS nvrm_ce_copy_to_pages(void *nv, NvU32 hClient, NvU32 hMemory, const NvU64 *pages, NvU64 pageCount,
-                                           NvU64 length, NvU64 *pUsec);
-extern "C" int nvrm_surfshare_pageoff(struct NVRMSurfPageoff *p, void *nv)
+                                           NvU64 length, NvU64 *pUsec, void *dmaPrivate, NvU32 *lifetimeAck);
+extern "C" void *nv_dma_pageoff_register(IOMemoryDescriptor *, NvU64, const NvU64 *);
+extern "C" int nvrm_surfshare_pageoff(struct NVRMSurfPageoff *p, void *nv, void *descriptor, void *lifetimeAck)
 {
     if (!p || p->version != NVRM_SS_RM_VERSION) { if (p) p->status = NVRM_SS_BAD_VERSION; return 0; }
+
     unsigned int c = 0, d = 0, s = 0;
     if (!p->kapiDevice || !p->kapiMemory || !nvrm_kapi_dev_handles(p->kapiDevice, &c, &d, &s) || !c) { p->status = NVRM_SS_OFF; return 0; }
     unsigned int m = nvrm_kapi_mem_handle(p->kapiMemory);
@@ -62,7 +64,21 @@ extern "C" int nvrm_surfshare_pageoff(struct NVRMSurfPageoff *p, void *nv)
         sysctl_register_oid(&sysctl__debug_nvrm_pageoff_coalesced); sysctl_register_oid(&sysctl__debug_nvrm_pageoff_perpage);
     }
     NvU64 us = 0;
-    p->status = nvrm_ce_copy_to_pages(nv, c, m, (const NvU64 *)p->pages, p->pageCount, p->length, &us);
+    // A raw address array provides no independent lifetime, even in direct
+    // mode. Older accelerators may fall back until the paired build is loaded.
+    if (!descriptor || !p->pages || !p->pageCount || p->pageCount > ~0ULL / PAGE_SIZE) {
+        p->status = NVRM_SS_OFF;
+        return 0;
+    }
+    void *dmaPrivate = nv_dma_pageoff_register((IOMemoryDescriptor *)descriptor,
+                                                p->pageCount * PAGE_SIZE, (const NvU64 *)p->pages);
+    if (!dmaPrivate) { p->status = NVRM_SS_OFF; return 0; }
+    // A caller offering its original prepare reservation transfers it only
+    // for an unresolved timeout. The transaction always consumes our own
+    // independent reservation. Do not have two threads complete the same
+    // descriptor after a timeout.
+    p->status = nvrm_ce_copy_to_pages(nv, c, m, (const NvU64 *)p->pages, p->pageCount, p->length,
+                                       &us, dmaPrivate, (NvU32 *)lifetimeAck);
     p->usec = us;
     return 0;
 }
