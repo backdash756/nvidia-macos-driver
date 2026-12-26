@@ -388,7 +388,10 @@
       "tests": [
         "tools/test_audio_wake_guard.py",
         "tools/test_family_wake.py",
-        "tools/test_display_power_retry.py"
+        "tools/test_display_power_retry.py",
+        "tools/test_nvrmfb_hotplug_lifecycle.py",
+        "tools/test_fb_hotplug_poll.py",
+        "tools/test_nvrmfb_audio_match.cpp"
       ],
       "hardware_acceptance": "wake-accepted/3.3-four-head-032 (aggregate)",
       "reference_builds": [
@@ -484,7 +487,8 @@
         "tools/test_hda_msi_repair.cpp"
       ],
       "tests": [
-        "tools/test_hda_msi_timing.py"
+        "tools/test_hda_msi_timing.py",
+        "tools/test_hda_msi_repair.cpp"
       ],
       "hardware_acceptance": "wake-accepted/3.3-four-head-032 (aggregate)",
       "reference_builds": [
@@ -530,7 +534,8 @@
         "tools/test_hda_msi_repair.cpp"
       ],
       "tests": [
-        "tools/test_hda_msi_timing.py"
+        "tools/test_hda_msi_timing.py",
+        "tools/test_hda_msi_repair.cpp"
       ],
       "hardware_acceptance": "wake-accepted/3.3-four-head-032 (aggregate)",
       "reference_builds": [
@@ -576,7 +581,8 @@
         "tools/test_hda_msi_timing.py"
       ],
       "tests": [
-        "tools/test_hda_msi_timing.py"
+        "tools/test_hda_msi_timing.py",
+        "tools/test_hda_msi_repair.cpp"
       ],
       "hardware_acceptance": "wake-accepted/3.3-four-head-032 (aggregate)",
       "reference_builds": [
@@ -602,7 +608,8 @@
       "tests": [
         "tools/test_hda_msi_timing.py",
         "tools/test_audio_wake_guard.py",
-        "tools/test_family_wake.py"
+        "tools/test_family_wake.py",
+        "tools/test_hda_msi_repair.cpp"
       ],
       "hardware_acceptance": "wake-accepted/3.3-four-head-032 (aggregate)",
       "reference_builds": [
@@ -792,7 +799,10 @@
           "tests": [
             "tools/test_audio_wake_guard.py",
             "tools/test_family_wake.py",
-            "tools/test_display_power_retry.py"
+            "tools/test_display_power_retry.py",
+            "tools/test_nvrmfb_hotplug_lifecycle.py",
+            "tools/test_fb_hotplug_poll.py",
+            "tools/test_nvrmfb_audio_match.cpp"
           ]
         },
         "NM-WAKE-REBAR": {
@@ -844,7 +854,8 @@
             "tools/test_hda_msi_repair.cpp": "8783ce45aa708f3e0eb51cca15735a5478a92380e1177a0cfcc1220672295bef"
           },
           "tests": [
-            "tools/test_hda_msi_timing.py"
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
           ]
         },
         "NM-HDA-MSI-SNAPSHOT": {
@@ -868,7 +879,8 @@
             "tools/test_hda_msi_repair.cpp": "8783ce45aa708f3e0eb51cca15735a5478a92380e1177a0cfcc1220672295bef"
           },
           "tests": [
-            "tools/test_hda_msi_timing.py"
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
           ]
         },
         "NM-HDA-MSI-EARLY": {
@@ -892,7 +904,8 @@
             "tools/test_hda_msi_timing.py": "e4963350665204161796444a26ca98f5dfddd4ce78d39f0048938c661351db84"
           },
           "tests": [
-            "tools/test_hda_msi_timing.py"
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
           ]
         },
         "NM-HDA-MSI-NATIVE-PM": {
@@ -907,7 +920,8 @@
           "tests": [
             "tools/test_hda_msi_timing.py",
             "tools/test_audio_wake_guard.py",
-            "tools/test_family_wake.py"
+            "tools/test_family_wake.py",
+            "tools/test_hda_msi_repair.cpp"
           ]
         }
       },
@@ -924,7 +938,12 @@
         "tools/test_audio_wake_guard.py",
         "tools/test_bar1_move_quiesce.py",
         "tools/test_hda_trace.py",
-        "tools/test_hda_msi_timing.py"
+        "tools/test_hda_msi_timing.py",
+        "tools/test_hda_msi_repair.cpp",
+        "custom/test_port_policy.py",
+        "tools/test_nvrmfb_hotplug_lifecycle.py",
+        "tools/test_fb_hotplug_poll.py",
+        "tools/test_nvrmfb_audio_match.cpp"
       ],
       "hardware_acceptance": {
         "tag": "wake-accepted/3.3-four-head-032",

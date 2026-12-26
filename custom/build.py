@@ -11,6 +11,8 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
+import tempfile
 
 import boost
 import bug001_userland
@@ -121,6 +123,31 @@ def finalize_package(pkgroot, version, binaries):
     verify_package(pkgroot)
 
 
+def regression_test_paths(plan):
+    return list(dict.fromkeys(plan["tests"] +
+                            [test for decision in plan["patches"].values() for test in decision.get("tests", [])] +
+                            ["tools/test_boost_apps.py", "tools/test_install_keeps_my_settings.py", "custom/test_boost.py",
+                             "custom/test_port_policy.py"]))
+
+
+def run_regression_tests(plan, log_dir):
+    results = {}
+    for test in regression_test_paths(plan):
+        source = ROOT / test
+        log = log_dir / (Path(test).stem + ".log")
+        if source.suffix == ".py":
+            logged(log, sys.executable, "-B", source)
+        elif source.suffix == ".cpp":
+            with tempfile.TemporaryDirectory() as folder:
+                executable = Path(folder) / "test"
+                logged(log.with_suffix(".compile.log"), "clang++", "-std=c++17", "-Wall", "-Wextra", source, "-o", executable)
+                logged(log, executable)
+        else:
+            raise ValueError(f"unsupported regression test: {test}")
+        results[test] = "passed"
+    return results
+
+
 def prepare(args):
     _, plan, patches = verify_version(args.version)
     bug001 = patches.get("BUG-001")
@@ -164,13 +191,7 @@ def prepare(args):
     if args.ogkm and archives != plan["reference_archives"]:
         raise ValueError("prebuilt NVIDIA archives do not match the reviewed reference; use --nvidia-source")
 
-    tests = {}
-    all_tests = list(dict.fromkeys(plan["tests"] +
-                      [test for decision in plan["patches"].values() for test in decision.get("tests", [])] +
-                      ["tools/test_boost_apps.py", "tools/test_install_keeps_my_settings.py", "custom/test_boost.py"]))
-    for test in all_tests:
-        logged(build_path / (Path(test).stem + ".log"), "python3", ROOT / test)
-        tests[test] = "passed"
+    tests = run_regression_tests(plan, build_path)
 
     env.update(OGKM=str(ogkm), NM_TAHOE="1")
     src = ROOT / "kexts"
@@ -237,7 +258,8 @@ def prepare(args):
                "macos_build": output("sw_vers", "-buildVersion"), "nvidia_archives": archives, "binaries": binaries,
                "metal_plugin_sha256": sha256(metal / "NVMTLDriver"), "encoder_sha256": sha256(metal / "libnvencvt.dylib"),
                "encoder_id": encoder_id if plan.get("encoder_id") or bug001 else None, "installed_comparison": comparison,
-               "status": "staged / hardware and installation approval pending"}
+               "status": "staged / hardware and installation approval pending",
+               "historical_hardware_acceptance": plan.get("hardware_acceptance")}
     if bug001:
         receipt["bug_001"] = bug001_receipt
         receipt["status"] = "staged / this build needs installation approval and playback acceptance"
