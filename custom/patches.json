@@ -616,6 +616,95 @@
         "BC930DBC",
         "7FBC28A7"
       ]
+    },
+    {
+      "id": "NM-IOMMU-DMA",
+      "component": "NVRM/NVAccel/NMIntelFB",
+      "description": "Device-scoped IOVA and DMA/page-off retirement with direct DMA compatibility",
+      "depends_on": [
+        "NM-HDA-MSI-NATIVE-PM"
+      ],
+      "reference_commit": "d156d44a050dc0336a9e3f7ecb240c8efe7409e8",
+      "patch_id": "60e46c413b06009cdc305e75c570677cfd663d40",
+      "files": [
+        "kexts/NMIntelFB/intelfb.cpp",
+        "kexts/NVRM/Info.plist",
+        "kexts/NVRM/NVRM.cpp",
+        "kexts/NVRM/accel/nvrm-accel.cpp",
+        "kexts/NVRM/nv-xnu.h",
+        "kexts/NVRM/nv_dma_segments.h",
+        "kexts/NVRM/nvrm_pageoff.c",
+        "kexts/NVRM/nvrm_pageoff_lifecycle.h",
+        "kexts/NVRM/nvrm_surfshare.cpp",
+        "kexts/NVRM/nvrm_surfshare_abi.h",
+        "kexts/NVRM/os-xnu2.cpp",
+        "kexts/NVRM/patches/620-pageoff-dma-retirement.patch",
+        "kexts/NVRMFB/nvrm_surfshare_abi.h",
+        "tools/test_nv_dma_segments.cpp",
+        "tools/test_nvrm_pageoff_lifecycle.c"
+      ],
+      "tests": [
+        "tools/test_nv_dma_segments.cpp",
+        "tools/test_nvrm_pageoff_lifecycle.c"
+      ],
+      "hardware_acceptance": "iommu-accepted/3.3-candidate-3",
+      "reference_builds": [
+        "BFF3207D",
+        "8648856B",
+        "7FBC28A7"
+      ]
+    },
+    {
+      "id": "NM-IOMMU-HOST-CONTIG",
+      "component": "NVRM/NVAccel/NMIntelFB",
+      "description": "Validate host-physical contiguous RM allocations with AppleVTD",
+      "depends_on": [
+        "NM-IOMMU-DMA"
+      ],
+      "reference_commit": "cf6f468fa2a07a5f337b69f1a81ffd52a24771f7",
+      "patch_id": "cb27e05eab027b7ded38eac7f2dbb47f0b4f636c",
+      "files": [
+        "kexts/NVRM/os-xnu2.cpp",
+        "tools/test_nv_dma_segments.cpp"
+      ],
+      "tests": [
+        "tools/test_nv_dma_segments.cpp"
+      ],
+      "hardware_acceptance": "iommu-accepted/3.3-candidate-3",
+      "reference_builds": [
+        "BFF3207D",
+        "8648856B",
+        "7FBC28A7"
+      ]
+    },
+    {
+      "id": "NM-IOMMU-HDA-WAKE",
+      "component": "NVRM/NVAccel/NMIntelFB",
+      "description": "Restore invalid AppleVTD MSI index at verified native wake boundaries",
+      "depends_on": [
+        "NM-IOMMU-HOST-CONTIG",
+        "NM-HDA-MSI-NATIVE-PM"
+      ],
+      "reference_commit": "d9308f1ee5dee4131899cd8b7882995a774f0e07",
+      "patch_id": "20bc9632a20eb6f96ad472bc1d9f42c73135affb",
+      "files": [
+        "kexts/NVRM/NVRM.cpp",
+        "kexts/NVRM/nvrm_hda_msi_policy.h",
+        "tools/test_hda_msi_repair.cpp",
+        "tools/test_hda_msi_timing.py"
+      ],
+      "tests": [
+        "tools/test_hda_msi_repair.cpp",
+        "tools/test_hda_msi_timing.py",
+        "tools/test_audio_wake_guard.py",
+        "tools/test_family_wake.py"
+      ],
+      "hardware_acceptance": "iommu-accepted/3.3-candidate-3",
+      "reference_builds": [
+        "BFF3207D",
+        "8648856B",
+        "7FBC28A7"
+      ]
     }
   ],
   "built_only": {
@@ -632,8 +721,8 @@
       "nvidia_version": "620.70.06",
       "nvidia_asset_sha256": "bc9fa156dcdc5e0ed19c3c9ea70cfe2b8c9a0fdc415426af1ba5c3a1f9a7238d",
       "reference_archives": {
-        "RM": "f2af15ee156710a8e6685846e9ad26d67a1957954da62d41765457d5b53b940d",
-        "NVKMS": "b9475288e046f1f04bdf0ed2689c8ed632d7aaac2651c0e05f8dd59c8c3f768d"
+        "RM": "5920b84eb9ff78ba9e92dc563259f44429be2433a850e93d546c772ae5f8ed13",
+        "NVKMS": "e5ff7df71d5c1b3855d7ed1c39330167c9c44809317d975cae6c9b05163cdbc1"
       },
       "patches": {
         "NM-180": {
@@ -653,7 +742,7 @@
         "NM-HOME": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
             "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec",
             "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
@@ -669,26 +758,26 @@
         "NM-READY": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-CONTENDED": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
           }
         },
         "NM-DEFAULTS": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-CACHE16": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-GATE-TRACE": {
@@ -713,8 +802,8 @@
         "NM-NVKMS-BUILD": {
           "state": "applied",
           "files": {
-            "build/build_kms620.sh": "9789bfc1ab758cc2d82833d62a9907c73fdbec0c0ad5a12b2a67b96f65051584",
-            "build/build_rm620.sh": "3f7f5e0c0e57b13b418110ecbd318624efe9f952ea60ba81fe22f0afcdef27d8"
+            "build/build_kms620.sh": "c9db5afa959311926c3f563394707c6d9a59dc232f29e0ac23ecef1dad57b4d6",
+            "build/build_rm620.sh": "359bd31bdbc12a79586477bb47598d4feb7a3757cf25994904a440d96eccb7c9"
           }
         },
         "UP-YUV420": {
@@ -810,7 +899,7 @@
           "reference_commit": "573c9ca4ffa8c800a05509404f8d4104262a13b8",
           "files": {
             "custom/WAKE-REBAR-023.md": "0de303719a25ee8c653ec3220ad881515648871187ae75586867611243544f92",
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "tools/test_bar1_move_quiesce.py": "26acc64b9701dc98d9184a7996dce54b33edbf1577ba6cb06bcff6f5137193bd"
           },
           "tests": [
@@ -849,9 +938,9 @@
           "state": "applied",
           "reference_commit": "b4975434fd303918ed0515a3c8009171f4edfa89",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
-            "kexts/NVRM/nvrm_hda_msi_policy.h": "13f49f30834bbd4d87e69b7c3bf9d2ee613b96fdb419bdf5bbe26d5ee3161211",
-            "tools/test_hda_msi_repair.cpp": "8783ce45aa708f3e0eb51cca15735a5478a92380e1177a0cfcc1220672295bef"
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
           },
           "tests": [
             "tools/test_hda_msi_timing.py",
@@ -862,7 +951,7 @@
           "state": "applied",
           "reference_commit": "110ffe4df883a923088ec670c37ca03e8cdef712",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
             "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
           },
@@ -874,9 +963,9 @@
           "state": "applied",
           "reference_commit": "4701adddc25daf8bd37d1d668f0929beb12ebafc",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
-            "kexts/NVRM/nvrm_hda_msi_policy.h": "13f49f30834bbd4d87e69b7c3bf9d2ee613b96fdb419bdf5bbe26d5ee3161211",
-            "tools/test_hda_msi_repair.cpp": "8783ce45aa708f3e0eb51cca15735a5478a92380e1177a0cfcc1220672295bef"
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
           },
           "tests": [
             "tools/test_hda_msi_timing.py",
@@ -887,8 +976,8 @@
           "state": "applied",
           "reference_commit": "925974a4cde01455c1fbbac2526a849a041b538d",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
-            "tools/test_hda_msi_timing.py": "e4963350665204161796444a26ca98f5dfddd4ce78d39f0048938c661351db84"
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
           },
           "tests": [
             "tools/test_hda_msi_timing.py"
@@ -898,10 +987,10 @@
           "state": "applied",
           "reference_commit": "f9d7f25bbc26bd5a3f7a6e559cb128bb06bfa6e0",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
-            "kexts/NVRM/nvrm_hda_msi_policy.h": "13f49f30834bbd4d87e69b7c3bf9d2ee613b96fdb419bdf5bbe26d5ee3161211",
-            "tools/test_hda_msi_repair.cpp": "8783ce45aa708f3e0eb51cca15735a5478a92380e1177a0cfcc1220672295bef",
-            "tools/test_hda_msi_timing.py": "e4963350665204161796444a26ca98f5dfddd4ce78d39f0048938c661351db84"
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
           },
           "tests": [
             "tools/test_hda_msi_timing.py",
@@ -912,16 +1001,68 @@
           "state": "applied",
           "reference_commit": "81e7ce778180520a097d4f1a3fcb7cb1f7fc36db",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "9eb21c60cb280e97fa468784f9ac2fd652e2b75f7c098a4a3e17798fa86221c4",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
             "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
-            "tools/test_hda_msi_timing.py": "e4963350665204161796444a26ca98f5dfddd4ce78d39f0048938c661351db84"
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
           },
           "tests": [
             "tools/test_hda_msi_timing.py",
             "tools/test_audio_wake_guard.py",
             "tools/test_family_wake.py",
             "tools/test_hda_msi_repair.cpp"
+          ]
+        },
+        "NM-IOMMU-DMA": {
+          "state": "applied",
+          "reference_commit": "d156d44a050dc0336a9e3f7ecb240c8efe7409e8",
+          "files": {
+            "kexts/NMIntelFB/intelfb.cpp": "68bbbfb351991fa0151352c9d4662ffe00a0124e98f482ead634b0f22368e877",
+            "kexts/NVRM/Info.plist": "60a127d44eb2c8d331b68c4125c85eb6337fe6002d3f611a7cd9c94df9603b13",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
+            "kexts/NVRM/nv-xnu.h": "cf8599f9251cdc9d514cb380fc3e7b35b9094fed26373c6d40e2a04d93f5c3a6",
+            "kexts/NVRM/nv_dma_segments.h": "7bc2396d2fafcd7ae0bbc1d87ef3fb8a4256d37f60ece63b589ebd28b82a8cb3",
+            "kexts/NVRM/nvrm_pageoff.c": "b085801cc44aa994ea5ea109bdfcdc5503ba6c8e2eb0ea7128a4919a07fab294",
+            "kexts/NVRM/nvrm_pageoff_lifecycle.h": "47de636ead9ed2eecc622039979df0e37c2398117da1c4f334e7a9b159bcfef7",
+            "kexts/NVRM/nvrm_surfshare.cpp": "7bf03061b5b47d83ccbb0e757d451e4db94ef76ea4d6b32162f66231accc25ce",
+            "kexts/NVRM/nvrm_surfshare_abi.h": "fbff31b8633b1e19bf17160b25ca881635121163e1ac39d1478cf4605edaad96",
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
+            "kexts/NVRM/patches/620-pageoff-dma-retirement.patch": "91a252262aafc39c8e40cf5e14d659372c9f40ca0c04c0812166e69d1f7af0a3",
+            "kexts/NVRMFB/nvrm_surfshare_abi.h": "5671b0e5d91369f10935c4c9c4231b62b4a7af502e68758708684273037c10cc",
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3",
+            "tools/test_nvrm_pageoff_lifecycle.c": "a5bc9e8402062ceacae04f2ac7d4e38d3686f61fc9ebf1a79df3b42e7d16dae3"
+          },
+          "tests": [
+            "tools/test_nv_dma_segments.cpp",
+            "tools/test_nvrm_pageoff_lifecycle.c"
+          ]
+        },
+        "NM-IOMMU-HOST-CONTIG": {
+          "state": "applied",
+          "reference_commit": "cf6f468fa2a07a5f337b69f1a81ffd52a24771f7",
+          "files": {
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3"
+          },
+          "tests": [
+            "tools/test_nv_dma_segments.cpp"
+          ]
+        },
+        "NM-IOMMU-HDA-WAKE": {
+          "state": "applied",
+          "reference_commit": "d9308f1ee5dee4131899cd8b7882995a774f0e07",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+          },
+          "tests": [
+            "tools/test_hda_msi_repair.cpp",
+            "tools/test_hda_msi_timing.py",
+            "tools/test_audio_wake_guard.py",
+            "tools/test_family_wake.py"
           ]
         }
       },
@@ -943,7 +1084,9 @@
         "custom/test_port_policy.py",
         "tools/test_nvrmfb_hotplug_lifecycle.py",
         "tools/test_fb_hotplug_poll.py",
-        "tools/test_nvrmfb_audio_match.cpp"
+        "tools/test_nvrmfb_audio_match.cpp",
+        "tools/test_nv_dma_segments.cpp",
+        "tools/test_nvrm_pageoff_lifecycle.c"
       ],
       "hardware_acceptance": {
         "tag": "wake-accepted/3.3-four-head-032",
@@ -951,6 +1094,16 @@
         "scope": "Aggregate four-head sleep/wake; individual diagnostic commits are not separately accepted.",
         "uuids": {
           "NVRM": "BC930DBC-1440-37F0-9397-71271F0A3D0D",
+          "NVRMFB": "7FBC28A7-F136-3F26-9816-0E435DB69368"
+        }
+      },
+      "iommu_hardware_acceptance": {
+        "commit": "d9308f1ee5dee4131899cd8b7882995a774f0e07",
+        "tag": "iommu-accepted/3.3-candidate-3",
+        "scope": "RTX 5080, DeckLink 4K Extreme 12G recognition in Desktop Video 16.6 with active IOMapper and repeated immediate successful sleep/wake; direct mode previously confirmed on candidate 2. Candidate 3 direct-mode hardware rerun not explicitly reported; throughput/long-term and hybrid hardware tests open.",
+        "uuids": {
+          "NVRM": "BFF3207D-CFEB-32F4-9910-25BD7FDB85FE",
+          "NVAccel": "8648856B-69C7-3AD4-A66F-9F765478CEFC",
           "NVRMFB": "7FBC28A7-F136-3F26-9816-0E435DB69368"
         }
       }
