@@ -123,6 +123,21 @@ def finalize_package(pkgroot, version, binaries):
     verify_package(pkgroot)
 
 
+def install_built_kext(built, target, name, iommu=False):
+    original = plistlib.loads((target / "Contents/Info.plist").read_bytes())
+    reviewed = plistlib.loads((built / "Contents/Info.plist").read_bytes())
+    if iommu and name == "NVRM":
+        original["IOKitPersonalities"]["NVRM"]["IOPCIUseDeviceMapper"] = True
+    for key in ("CFBundleIdentifier", "OSBundleLibraries", "IOKitPersonalities"):
+        if original.get(key) != reviewed.get(key):
+            raise ValueError(f"{name}: release and built bundle disagree on {key}")
+    if iommu and name == "NVRM":
+        (target / "Contents/Info.plist").write_bytes(plistlib.dumps(original))
+    shutil.copy2(built / f"Contents/MacOS/{name}", target / f"Contents/MacOS/{name}")
+    run("codesign", "--force", "--sign", "-", "--timestamp=none", target)
+    return describe(target, name)
+
+
 def regression_test_paths(plan):
     return list(dict.fromkeys(plan["tests"] +
                             [test for decision in plan["patches"].values() for test in decision.get("tests", [])] +
@@ -137,10 +152,11 @@ def run_regression_tests(plan, log_dir):
         log = log_dir / (Path(test).stem + ".log")
         if source.suffix == ".py":
             logged(log, sys.executable, "-B", source)
-        elif source.suffix == ".cpp":
+        elif source.suffix in {".cpp", ".c"}:
             with tempfile.TemporaryDirectory() as folder:
                 executable = Path(folder) / "test"
-                logged(log.with_suffix(".compile.log"), "clang++", "-std=c++17", "-Wall", "-Wextra", source, "-o", executable)
+                compiler, standard = ("clang++", "-std=c++17") if source.suffix == ".cpp" else ("clang", "-std=c11")
+                logged(log.with_suffix(".compile.log"), compiler, standard, "-Wall", "-Wextra", "-I", ROOT / "kexts/NVRM", source, "-o", executable)
                 logged(log, executable)
         else:
             raise ValueError(f"unsupported regression test: {test}")
@@ -220,14 +236,16 @@ def prepare(args):
     for name in commands:
         built = build_path / name / f"{name}.kext"
         target = libs / f"Extensions/{name}.kext"
-        original_plist = plistlib.loads((target / "Contents/Info.plist").read_bytes())
-        built_plist = plistlib.loads((built / "Contents/Info.plist").read_bytes())
-        for key in ("CFBundleIdentifier", "OSBundleLibraries", "IOKitPersonalities"):
-            if original_plist.get(key) != built_plist.get(key):
-                raise ValueError(f"{name}: release and built bundle disagree on {key}")
-        shutil.copy2(built / f"Contents/MacOS/{name}", target / f"Contents/MacOS/{name}")
-        run("codesign", "--force", "--sign", "-", target)
-        binaries[name] = describe(target, name)
+        binaries[name] = install_built_kext(built, target, name, iommu="NM-IOMMU-DMA" in patches)
+    companions = {}
+    if "NM-IOMMU-DMA" in patches:
+        legacy_env = dict(env)
+        legacy_env.pop("NM_TAHOE", None)
+        logged(build_path / "NVAccel-15.log", "bash", "build/accel_build.sh", src / "NVRM", build_path / "NVAccel-15", env=legacy_env)
+        companions["NVAccel-15"] = install_built_kext(build_path / "NVAccel-15/NVAccel.kext", libs / "NullMoth/kexts/15/NVAccel.kext", "NVAccel")
+        logged(build_path / "NMIntelFB.log", "bash", src / "NMIntelFB/build.sh", build_path / "NMIntelFB", env=env)
+        companions["NMIntelFB"] = install_built_kext(build_path / "NMIntelFB/NMIntelFB.kext", libs / "NullMoth/kexts/NMIntelFB.kext", "NMIntelFB")
+        companions["NMIntelFBVirtual"] = describe(build_path / "NMIntelFB/NMIntelFBVirtual.kext", "NMIntelFBVirtual", signed=False)
     metal = libs / "GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
     bug001_receipt = None
     if rebuild_userland:
@@ -259,7 +277,8 @@ def prepare(args):
                "metal_plugin_sha256": sha256(metal / "NVMTLDriver"), "encoder_sha256": sha256(metal / "libnvencvt.dylib"),
                "encoder_id": encoder_id if plan.get("encoder_id") or bug001 else None, "installed_comparison": comparison,
                "status": "staged / hardware and installation approval pending",
-               "historical_hardware_acceptance": plan.get("hardware_acceptance")}
+               "historical_hardware_acceptance": plan.get("hardware_acceptance"),
+               "iommu_hardware_acceptance": plan.get("iommu_hardware_acceptance"), "companion_kexts": companions}
     if bug001:
         receipt["bug_001"] = bug001_receipt
         receipt["status"] = "staged / this build needs installation approval and playback acceptance"

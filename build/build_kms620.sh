@@ -25,7 +25,7 @@ seq 1 "$n" | xargs -P "$JOBS" -I{} bash -c 'bash "'"$B"'/kcmds/{}.sh" 2> "'"$O"'
 nf=$(grep -c FAIL "$B/kfails.txt"); echo "failed: $nf of $n"
 [ "$nf" = 0 ] || { for i in $(grep FAIL "$B/kfails.txt" | head -3 | awk '{print $2}'); do grep -oE " -c [^ ]+" "$B/kcmds/$i.sh"; grep -m3 "error:" "$O/.err/$i.txt"; done; exit 5; }
 rm -f "$O/libnvkms.a"; ls "$O"/*.o > "$B/kobjs.txt"
-xcrun libtool -static -o "$O/libnvkms.a" -filelist "$B/kobjs.txt" 2>"$B/klibtool.err" || { tail -5 "$B/klibtool.err"; exit 4; }
+xcrun libtool -static -D -o "$O/libnvkms.a" -filelist "$B/kobjs.txt" 2>"$B/klibtool.err" || { tail -5 "$B/klibtool.err"; exit 4; }
 echo "libnvkms.a $(stat -f%z "$O/libnvkms.a") B from $(wc -l < "$B/kobjs.txt" | tr -d " ") objects"
 left=$(strings -a "$O/libnvkms.a" | grep -ciE "$(id -un)|$(hostname -s)" || true)   # the building account or host
 [ "$left" = 0 ] || { echo "STOP: $left personal string(s) in libnvkms.a"; strings -a "$O/libnvkms.a" | grep -iE "$(id -un)|$(hostname -s)" | head -3; exit 6; }
