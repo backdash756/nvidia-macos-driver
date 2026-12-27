@@ -210,6 +210,7 @@ private:
         IOPCIDevice *rp; UInt32 rpWin[6]; UInt16 rpCmd;   // root port 0x18..0x2c and command
     } fPciSave = {};
     NvrmHdaMsiRoute fHdaMsiSaved = {};
+    NvrmHdaMsiAssignment fHdaMsiAssignment = {};
     IOLock *fHdaMsiLock = nullptr;
     IOLock *fHdaInterestLock = nullptr;
     IOService *fHdaPciInterest = nullptr;
@@ -222,6 +223,7 @@ private:
     void finishHdaMsiWake();
     void repairHdaMsi(const char *phase);
     void repairHdaMsiLocked(const char *phase);
+    void repairHdaMsiRemappedLocked(const char *phase, IOPCIDevice *hda, const NvrmHdaMsiRoute &current);
     void gpuSuspend();
     void gpuResume();
     void rtd3Arm();   // opt-in D3cold (nvrtd3=1): kexts/NVRM/nv_rtd3.cpp
@@ -2496,6 +2498,65 @@ static NvrmHdaMsiRoute nvrmReadHdaMsi(IOPCIDevice *hda, bool requireBusMaster)
     return route;
 }
 
+// Resolve the live vector from the device's native interrupt specifier and
+// the controller's published vector range. Do not allocate a vector, alter
+// interrupt-remapping tables or reuse an address from a previous boot.
+static NvrmHdaMsiAssignment nvrmHdaMsiAssignment(IOPCIDevice *hda)
+{
+    NvrmHdaMsiAssignment result = {};
+    if (!hda || hda->isInactive()) return result;
+    OSObject *controllerProperty = hda->copyProperty("IOInterruptControllers");
+    OSObject *specifierProperty = hda->copyProperty("IOInterruptSpecifiers");
+    const auto controllers = OSDynamicCast(OSArray, controllerProperty);
+    const auto specifiers = OSDynamicCast(OSArray, specifierProperty);
+    const char *name = "IOPCIMessagedInterruptController";
+    unsigned relative = 0, matches = 0;
+    bool valid = controllers && specifiers && controllers->getCount() == specifiers->getCount();
+    if (valid) for (unsigned i = 0; i < controllers->getCount(); ++i) {
+        auto controllerName = OSDynamicCast(OSString, controllers->getObject(i));
+        if (!controllerName || !controllerName->isEqualTo(name)) continue;
+        ++matches;
+        auto specifier = OSDynamicCast(OSData, specifiers->getObject(i));
+        if (!specifier || specifier->getLength() != 2 * sizeof(UInt32)) { valid = false; break; }
+        UInt32 words[2];
+        memcpy(words, specifier->getBytesNoCopy(), sizeof words);
+        if (words[1] != kIOInterruptTypePCIMessaged) { valid = false; break; }
+        relative = words[0];
+    }
+    OSSafeReleaseNULL(controllerProperty);
+    OSSafeReleaseNULL(specifierProperty);
+    if (!valid || matches != 1) return result;
+
+    OSDictionary *match = IOService::serviceMatching(name);
+    OSIterator *services = match ? IOService::getMatchingServices(match) : nullptr;
+    OSSafeReleaseNULL(match);
+    if (!services) return result;
+    auto controller = OSDynamicCast(IOService, services->getNextObject());
+    if (controller && !controller->isInactive() && !services->getNextObject()) {
+        OSObject *nameProperty = controller->copyProperty("InterruptControllerName");
+        OSObject *baseProperty = controller->copyProperty("Base Vector Number");
+        OSObject *countProperty = controller->copyProperty("Vector Count");
+        const auto controllerName = OSDynamicCast(OSString, nameProperty);
+        const auto base = OSDynamicCast(OSNumber, baseProperty);
+        const auto count = OSDynamicCast(OSNumber, countProperty);
+        if (controllerName && controllerName->isEqualTo(name) && base && count &&
+            base->unsigned64BitValue() < 512 && count->unsigned64BitValue() <= 512 - base->unsigned64BitValue() &&
+            relative < count->unsigned64BitValue()) {
+            result.base = base->unsigned32BitValue();
+            result.count = count->unsigned32BitValue();
+            result.index = result.base + relative;
+            result.device = hda->getRegistryEntryID();
+            result.controller = controller->getRegistryEntryID();
+            result.valid = true;
+        }
+        OSSafeReleaseNULL(nameProperty);
+        OSSafeReleaseNULL(baseProperty);
+        OSSafeReleaseNULL(countProperty);
+    }
+    services->release();
+    return result;
+}
+
 // Use the actual processor LAPIC IDs, not logical CPU indices or an assumed
 // contiguous physical topology. Reject incomplete or duplicate CPU entries.
 static bool nvrmHdaMsiCpus(unsigned saved, unsigned current, bool &oldPresent, bool &newPresent)
@@ -2619,14 +2680,26 @@ void NVRM::saveHdaMsi(const char *phase)
     if (!hda) { LOG("HDA MSI %s: sibling unavailable", phase); return; }
     auto route = nvrmReadHdaMsi(hda, true);
     const unsigned command = hda->configRead16(kIOPCIConfigCommand);
+    const bool remapped = nv_requires_dma_remap(&fNv) && nvrmMsiRemapped(route);
+    const auto assignment = remapped ? nvrmHdaMsiAssignment(hda) : NvrmHdaMsiAssignment{};
+    const bool remapVerified = remapped && nvrmMsiRemapBaseline(route, assignment);
     hda->release();
     bool present = false, unused = false;
     bool direct = nvrmMsiDirect(route);
     bool topology = direct && nvrmHdaMsiCpus(nvrmMsiDestination(route), 0, present, unused);
     IOLockLock(fHdaMsiLock);
-    if (direct && topology && present) fHdaMsiSaved = route;
+    if (direct && topology && present) {
+        fHdaMsiSaved = route;
+        fHdaMsiAssignment = {};
+    } else if (remapVerified) {
+        fHdaMsiSaved = route;
+        fHdaMsiAssignment = assignment;
+    }
     const bool retained = fHdaMsiSaved.valid;
     IOLockUnlock(fHdaMsiLock);
+    if (remapped) LOG("HDA MSI remap %s: address=%08x index=%u native=%u base=%u count=%u verified=%u",
+                      phase, route.address, nvrmMsiRemapIndex(route.address), assignment.index,
+                      assignment.base, assignment.count, (unsigned)remapVerified);
     LOG("HDA MSI %s: CMD=%04x snapshot addr=%08x data=%04x ctl=%04x valid=%u direct=%u topology=%u destination=%u retained=%u",
         phase, command, route.address, route.data, route.control, (unsigned)route.valid,
         (unsigned)direct, (unsigned)topology, (unsigned)present, (unsigned)retained);
@@ -2638,6 +2711,7 @@ void NVRM::finishHdaMsiWake()
     IOLockLock(fHdaMsiLock);
     fHdaMsiWakeArmed = false;
     fHdaMsiSaved = {};
+    fHdaMsiAssignment = {};
     IOLockUnlock(fHdaMsiLock);
     // Refresh the awake baseline for a subsequent sleep cycle.
     if (!isInactive() && fAdapter) saveHdaMsi("wake-complete");
@@ -2661,6 +2735,11 @@ void NVRM::repairHdaMsiLocked(const char *phase)
     if (!hda) { LOG("HDA MSI wake %s: sibling unavailable", phase); return; }
     const unsigned command = hda->configRead16(kIOPCIConfigCommand);
     const auto current = nvrmReadHdaMsi(hda, false);
+    if (nvrmMsiRemapped(saved)) {
+        repairHdaMsiRemappedLocked(phase, hda, current);
+        hda->release();
+        return;
+    }
     bool oldPresent = false, newPresent = false;
     bool verified = nvrmHdaMsiCpus(nvrmMsiDestination(saved), nvrmMsiDestination(current),
                                    oldPresent, newPresent);
@@ -2695,6 +2774,53 @@ void NVRM::repairHdaMsiLocked(const char *phase)
             (unsigned)verified, (unsigned)oldPresent, (unsigned)newPresent);
     }
     hda->release();
+}
+
+// The remapped route belongs to the native interrupt allocation. Restore only
+// its verified message address, never the interrupt-remapping table itself.
+void NVRM::repairHdaMsiRemappedLocked(const char *phase, IOPCIDevice *hda, const NvrmHdaMsiRoute &current)
+{
+    const auto saved = fHdaMsiSaved;
+    const auto before = fHdaMsiAssignment;
+    if (!nv_requires_dma_remap(&fNv)) return;
+    const auto assignment = nvrmHdaMsiAssignment(hda);
+    if (!nvrmMsiRemapRepairAllowed(saved, current, before, assignment)) {
+        LOG("HDA MSI remap wake %s: skipped address=%08x index=%u native=%u same=%u",
+            phase, current.address, nvrmMsiRemapIndex(current.address), assignment.index,
+            (unsigned)nvrmMsiSameAssignment(before, assignment));
+        return;
+    }
+    const auto now = nvrmReadHdaMsi(hda, false);
+    const auto confirmed = nvrmHdaMsiAssignment(hda);
+    if (now.address != current.address || !nvrmMsiRemapRepairAllowed(saved, now, before, confirmed)) {
+        LOG("HDA MSI remap wake %s: assignment or route changed before mask; skipped", phase);
+        return;
+    }
+    const unsigned msi = now.capability;
+    const unsigned address = nvrmMsiRemapAddress(confirmed.index);
+    hda->configWrite32(msi + 16, now.mask | 1u);
+    const auto maskedAssignment = nvrmHdaMsiAssignment(hda);
+    const auto masked = nvrmReadHdaMsi(hda, false);
+    const bool stillMasked = masked.valid && masked.identity == now.identity && masked.capability == msi &&
+        masked.mask == (now.mask | 1u) && masked.control == now.control;
+    bool written = false;
+    if (stillMasked && masked.address == now.address && masked.high == now.high && masked.data == now.data &&
+        nvrmMsiSameAssignment(before, maskedAssignment)) {
+        hda->configWrite32(msi + 4, address);
+        written = hda->configRead32(msi + 4) == address;
+    }
+    // Restore only the mask we set, if this is still the same live capability.
+    // A concurrent native address change must never be overwritten by rollback.
+    const auto finalRoute = nvrmReadHdaMsi(hda, false);
+    if (finalRoute.valid && finalRoute.identity == now.identity && finalRoute.capability == msi &&
+        finalRoute.control == now.control && finalRoute.mask == (now.mask | 1u))
+        hda->configWrite32(msi + 16, now.mask);
+    const unsigned readback = hda->configRead32(msi + 4);
+    const unsigned maskReadback = hda->configRead32(msi + 16);
+    LOG("HDA MSI remap wake %s: invalid index %u -> %u, address readback %08x data %04x control %04x mask %08x repaired=%u",
+        phase, nvrmMsiRemapIndex(now.address), confirmed.index, readback,
+        hda->configRead16(msi + 12), hda->configRead16(msi + 2), maskReadback,
+        (unsigned)(written && readback == address && maskReadback == now.mask));
 }
 
 // Linux order (nvidia_suspend): NVKMS first, while the GPU still serves the core channel, then RM standby. RM saves

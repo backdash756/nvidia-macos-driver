@@ -40,6 +40,65 @@ static inline bool nvrmMsiRepairAllowed(const NvrmHdaMsiRoute &saved,
         saved.data == current.data && savedCpuPresent && !currentCpuPresent;
 }
 
+// AppleVTD's remapped MSI encodes the interrupt-table index, not a LAPIC ID.
+// The native x86 IOPCI controller on this platform allocates within 512 entries.
+struct NvrmHdaMsiAssignment {
+    unsigned base, count, index;
+    unsigned long long device, controller;
+    bool valid;
+};
+
+static inline bool nvrmMsiAssignmentValid(const NvrmHdaMsiAssignment &a)
+{
+    return a.valid && a.device && a.controller && a.base < 512 && a.count &&
+        a.count <= 512 - a.base && a.index >= a.base && a.index - a.base < a.count;
+}
+
+static inline unsigned nvrmMsiRemapIndex(unsigned address)
+{
+    return ((address >> 5) & 0x7fffu) | ((address & 4u) << 13);
+}
+
+static inline unsigned nvrmMsiRemapAddress(unsigned index)
+{
+    return 0xfee00018u | ((index & 0x7fffu) << 5) | ((index >> 13) & 4u);
+}
+
+static inline bool nvrmMsiRemapped(const NvrmHdaMsiRoute &route)
+{
+    return route.valid && (route.identity & 0xffffu) == 0x10deu &&
+        (route.control & 0x1f0u) == 0x180u && route.high == 0 && route.data == 0 &&
+        (route.address & 0xfff0001bu) == 0xfee00018u;
+}
+
+static inline bool nvrmMsiRemapBaseline(const NvrmHdaMsiRoute &route,
+                                        const NvrmHdaMsiAssignment &assignment)
+{
+    return nvrmMsiRemapped(route) && nvrmMsiAssignmentValid(assignment) &&
+        (route.control & 1u) && !route.mask && route.address == nvrmMsiRemapAddress(assignment.index);
+}
+
+static inline bool nvrmMsiSameAssignment(const NvrmHdaMsiAssignment &a,
+                                          const NvrmHdaMsiAssignment &b)
+{
+    return nvrmMsiAssignmentValid(a) && nvrmMsiAssignmentValid(b) && a.device == b.device &&
+        a.controller == b.controller && a.base == b.base && a.count == b.count && a.index == b.index;
+}
+
+// Only repair an impossible table index when the same native allocation is
+// still assigned to the same device. Valid remapped routes and changed native
+// allocations stay under IOPCIFamily/AppleVTD ownership.
+static inline bool nvrmMsiRemapRepairAllowed(const NvrmHdaMsiRoute &saved,
+                                            const NvrmHdaMsiRoute &current,
+                                            const NvrmHdaMsiAssignment &before,
+                                            const NvrmHdaMsiAssignment &after)
+{
+    return nvrmMsiRemapBaseline(saved, before) && nvrmMsiRemapped(current) &&
+        nvrmMsiSameAssignment(before, after) && saved.identity == current.identity &&
+        saved.capability == current.capability && saved.control == current.control &&
+        !current.mask && nvrmMsiRemapIndex(current.address) >= 512;
+}
+
 // Firmware may expose inactive ACPI processor placeholders. Count only the
 // fully registered CPUs, and require agreement with the kernel's CPU count.
 struct NvrmMsiCpuTable {

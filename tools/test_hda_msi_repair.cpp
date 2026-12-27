@@ -45,6 +45,57 @@ int main()
     changed = current; changed.valid = false;
     assert(!nvrmMsiRepairAllowed(saved, changed, true, false));
 
+    // Two hardware captures: the AppleVTD address contains an interrupt
+    // table index. Both wake values are outside its 512-entry table.
+    NvrmHdaMsiAssignment native = {112, 400, 124, 11, 22, true};
+    auto remapped = saved;
+    remapped.data = 0;
+    remapped.address = 0xfee00f98;
+    auto broken = remapped;
+    broken.address = 0xfee60e98;
+    assert(nvrmMsiRemapIndex(remapped.address) == 124);
+    assert(nvrmMsiRemapIndex(broken.address) == 0x3074);
+    assert(nvrmMsiRemapAddress(native.index) == remapped.address);
+    assert(nvrmMsiRemapBaseline(remapped, native));
+    assert(nvrmMsiRemapRepairAllowed(remapped, broken, native, native));
+    assert(!nvrmMsiDirect(remapped) && !nvrmMsiDirect(broken));
+    assert(!nvrmMsiRemapRepairAllowed(remapped, remapped, native, native));
+    assert(!nvrmMsiRemapRepairAllowed(remapped, current, native, native));
+    assert(!nvrmMsiRemapRepairAllowed(saved, broken, native, native));
+    auto reassigned = native;
+    reassigned.index = 116;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, broken, native, reassigned));
+    auto different = native; different.device++;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, broken, native, different));
+    different = native; different.controller++;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, broken, native, different));
+    different = native; different.valid = false;
+    assert(!nvrmMsiRemapBaseline(remapped, different));
+    different = native; different.count = 401;
+    assert(!nvrmMsiAssignmentValid(different));
+    different = native; different.index = 512;
+    assert(!nvrmMsiAssignmentValid(different));
+    auto altered = broken; altered.mask = 1;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.control &= ~1u;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.data = 1;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.high = 1;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.capability += 4;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.identity ^= 0x10000;
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    altered = broken; altered.address = nvrmMsiRemapAddress(116);
+    assert(!nvrmMsiRemapRepairAllowed(remapped, altered, native, native));
+    native.index = 125;
+    remapped.address = 0xfee00fb8;
+    broken.address = 0xfee60eb8;
+    assert(nvrmMsiRemapIndex(broken.address) == 0x3075);
+    assert(nvrmMsiRemapRepairAllowed(remapped, broken, native, native));
+    assert(nvrmMsiRemapIndex(nvrmMsiRemapAddress(0xffff)) == 0xffff);
+
     // Z690 firmware exposes 64 entries but only 32 registered LAPICs.
     const unsigned ids[] = {0,1,8,9,16,17,24,25,32,33,40,41,48,49,56,57,
                             64,66,68,70,72,74,76,78,80,82,84,86,88,90,92,94};

@@ -23,6 +23,17 @@ def body(signature):
     start = source.index(signature)
     return source[start:source.index("\n}\n", start)]
 
+remap = body("void NVRM::repairHdaMsiRemappedLocked(")
+assert "repairHdaMsiRemappedLocked(phase, hda, current)" in repair
+assert "nv_requires_dma_remap(&fNv)" in remap
+assert remap.count("nvrmMsiRemapRepairAllowed(") == 2
+assert remap.index("nvrmMsiRemapRepairAllowed(saved, now") < remap.index("hda->configWrite32(msi + 16")
+assert remap.index("nvrmMsiSameAssignment(before, maskedAssignment)") < remap.index("hda->configWrite32(msi + 4")
+assert "nvrmMsiRemapAddress(confirmed.index)" in remap
+assert "configWrite16" not in remap
+assert "nvrmMsiRemapBaseline(route, assignment)" in body("void NVRM::saveHdaMsi(")
+assert "fHdaMsiAssignment = {};" in body("void NVRM::finishHdaMsiWake()")
+
 callback = body("IOReturn NVRM::powerStateDidChangeTo(")
 assert callback.index("IOLockLock(fHdaMsiLock)") < callback.index("if (fHdaMsiWakeArmed)")
 assert 'if (device == fHdaPciInterest) repairHdaMsiLocked("pci-post-power")' in callback
