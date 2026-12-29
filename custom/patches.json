@@ -1,5 +1,5 @@
 {
-  "reference_version": "3.3",
+  "reference_version": "3.4.1",
   "patches": [
     {
       "id": "NM-180",
@@ -1478,7 +1478,20 @@
         "tools/test_nvrmfb_audio_match.cpp",
         "tools/test_nv_dma_segments.cpp",
         "tools/test_nvrm_pageoff_lifecycle.c"
-      ]
+      ],
+      "hardware_acceptance": {
+        "tag": "custom-accepted/3.4.1-066",
+        "commit": "f6c387df223cc63164a38f6b66259104bd961363",
+        "date": "2026-12-29",
+        "scope": "RTX 5080, four displays, previously accepted custom functionality including IOMMU and sleep/wake, production OpenCore 066, Tahoe 26.7.1/25G241. Owner explicitly confirmed all practical hardware acceptance tests and no functional regressions; loaded versions, UUIDs, installed binary hashes and authenticated AuxKC independently verified. Existing XHCI issue remains a separate work item.",
+        "uuids": {
+          "NMXAudio": "1737D9F3-C9D8-3D72-ACCF-514C4C18FE48",
+          "NVRM": "BFF3207D-CFEB-32F4-9910-25BD7FDB85FE",
+          "NVRMFB": "7FBC28A7-F136-3F26-9816-0E435DB69368",
+          "NVAccel": "8648856B-69C7-3AD4-A66F-9F765478CEFC",
+          "NVRMAGDC": "059E615B-FDE1-32F7-8B95-1758F5CEA849"
+        }
+      }
     }
   },
   "branch_template": "experiment/bug-001-{version}-rtx5080"

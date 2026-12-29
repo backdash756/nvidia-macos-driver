@@ -1,6 +1,6 @@
 # NullMoth für RTX 5080 mit vier Displays
 
-Die verbindliche Entwicklungsbasis ist Custom 3.3 mit BUG-001 und den abgenommenen Sleep-/Wake-/HDA-Ergänzungen. Das Projekt **RTX 5080 Custom Patches** verwaltet sämtliche NullMoth-Custom-Entwicklungen zentral auf `custom/3.3-rtx5080`. Ergebnisse anderer Projekte werden nach dokumentierter Prüfung und Abnahme hier integriert. Der Tag `wake-accepted/3.3-four-head-032` bezeichnet den abgenommenen Treiberquellstand; `custom-accepted/3.3-consolidated-032` bezeichnet die administrative Referenz. Der bisherige 3.4.1-Stand bleibt eine historische Portierung mit unvollständigem aktuellem Patchplan. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
+Die verbindliche Entwicklungs- und Produktivreferenz ist seit 29.12.2026 Custom 3.4.1 mit allen 30 akzeptierten Pflichtpatches auf `custom/3.4.1-rtx5080-stable`. Der Tag `custom-accepted/3.4.1-066` markiert den exakt hardwareabgenommenen Buildquellstand. [Die Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert die Freigabe und den Rückweg. Das Projekt **RTX 5080 Custom Patches** integriert hier dokumentiert akzeptierte Ergebnisse anderer Entwicklungsstränge. Die vorherige Custom-3.3-Referenz `custom/3.3-rtx5080` und alle vorhandenen Abnahmetags bleiben erhalten. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
 
 [IOMMU-Hardwareabnahme](IOMMU-ABNAHME.md) · [Patchinventar](patches.json) · [Mess- und Buildreferenz](regression.md) · [Hardwareabnahme und Build-Nachweise 032](WAKE-ACCEPTANCE-032.md) · [Energieprofil und Telemetrie](boost.md) · [Originalpatches](archive/) · [Diagnosewerkzeuge](diagnostics/)
 
@@ -9,21 +9,21 @@ Die verbindliche Entwicklungsbasis ist Custom 3.3 mit BUG-001 und den abgenommen
 Vorausgesetzt sind ein x86_64-Mac mit dem Tahoe-SDK (Referenz SDK 26.5, Apple clang 21.0.0), Command Line Tools und Python 3.9 oder neuer. Der Referenz-Mac läuft unter Tahoe 26.7.1, Build 25G241. Die offiziellen Archive separat herunterladen und die im Inventar hinterlegten Hashes prüfen. Der Build übernimmt die übrigen Paketkomponenten aus dem offiziellen Archiv und kompiliert für BUG-001 das zusammengehörige Metal-Plugin und die NVENCVT-Bibliothek.
 
 ```sh
-git switch custom/3.3-rtx5080
-python3 custom/port.py verify 3.3
+git switch custom/3.4.1-rtx5080-stable
+python3 custom/port.py verify 3.4.1
 mkdir -p .git/local
 curl -fL -o .git/local/ogkm-620.70.06.tar.gz \
   https://codeload.github.com/NVIDIA/open-gpu-kernel-modules/tar.gz/refs/tags/620.70.06
-curl -fL -o .git/local/nullmoth-nvidia-3.3.tar.gz \
-  https://github.com/nullmoth/nvidia-macos-driver/releases/download/v3.3/nullmoth-nvidia-3.3.tar.gz
-python3 custom/build.py 3.3 \
-  --release .git/local/nullmoth-nvidia-3.3.tar.gz \
+curl -fL -o .git/local/nullmoth-nvidia-3.4.1.tar.gz \
+  https://github.com/nullmoth/nvidia-macos-driver/releases/download/v3.4.1/nullmoth-nvidia-3.4.1.tar.gz
+python3 custom/build.py 3.4.1 \
+  --release .git/local/nullmoth-nvidia-3.4.1.tar.gz \
   --nvidia-source .git/local/ogkm-620.70.06.tar.gz \
   --bug001-inputs "$pinned_userland_inputs" \
-  --out .git/local/build-3.3
+  --out .git/local/build-3.4.1
 ```
 
-Die gepinnten Eingaben für BUG-001 sind in der Abnahme dokumentiert. Für spätere Versionen ist ein vollständiger neuer Release-Plan mit allen akzeptierten Patch-IDs und expliziter Prüfung der Fortgeltung erforderlich. Der historische 3.4.1-Plan wird derzeit absichtlich vom Portier- und Buildverfahren abgewiesen. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
+Die gepinnten Eingaben für BUG-001 sind in der Abnahme dokumentiert. Für spätere Versionen ist ein vollständiger neuer Release-Plan mit allen akzeptierten Patch-IDs und expliziter Prüfung der Fortgeltung erforderlich. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
 
 Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezielte NMXAudio-Plist-Änderung. Der OS-Selektor erhält dieselbe NVAccel-Binärdatei im Tahoe-Slot. Seit der IOMMU-Integration werden zusätzlich NVAccel für macOS 15 und NMIntelFB kompatibel aus dem gleichen Quellstand neu gebaut. Die NVRM-Personality enthält die geprüfte Mapper-Option. Die neue Paketdateiliste wird vollständig mit SHA-256 geprüft. Das Versions- und Abhängigkeitsmodell stammt aus dessen Plists. Relevante Mach-O-UUIDs, der Encoder-Installname, die geprüften Git-Commits, Einzeltests und Dateihashes stehen in `receipt.json`. Das Paket ist zur lokalen Prüfung vorbereitet. Der Buildbefehl schreibt ausschließlich in den privaten Ausgabeordner.
 
@@ -32,12 +32,12 @@ Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezi
 1. Offiziellen Tag vom Remote `upstream` holen. Den aufgelösten Commit, die offiziellen Archiv-SHA-256 und die erforderliche NVIDIA-Version im neuen Release-Eintrag festhalten. Quellbäume zwischen den offiziellen Tags vergleichen.
 2. Jede ID unter `patches` vollständig in `releases.<Version>.patches` aufnehmen. Für unveränderte Patches `applied` wählen. Für `adapted` den separaten geprüften Port-Commit, seine stabile Patch-ID, Evidenz, Tests und die geprüften Dateihashes angeben. Für `upstream` den enthaltenen Upstream-Commit, eine konkrete gleichwertige Implementierung, ihre Dateihashes und explizite Regressionstests angeben. Versionen mit neuem Code oder neuen Plists brauchen eine Codeprüfung der geänderten Dateien und neue Hashes. Ein leerer oder konfliktbehafteter Cherry-Pick gilt als unvollständig.
 3. Die NVK-Boost-Policy, ihren Dateiparser und die Konfigurationsübernahme im ausgelieferten Installer prüfen. In [runtime-settings.json](runtime-settings.json) den neuen Release-Eintrag mit den geprüften Quell- und Pakethashes ergänzen. Fehlende Einträge oder abweichende Hashes stoppen Port bzw. Paketbau. Vorgehen und A/B-Referenz stehen unter [Energieprofil](boost.md).
-4. Den geprüften Plan im Referenzzweig festschreiben und von einem sauberen 3.3-Referenzbranch `python3 custom/port.py port <Version>` ausführen. Die funktionalen Commits werden einzeln übertragen. Die 13 historischen Wake-Commits werden über ihre expliziten Referenz-Commits und stabilen Patch-IDs zugeordnet; Cherry-Picks behalten diese Herkunft. Jeder fehlende Patchentscheid stoppt den Port vor der Branch-Erstellung. Die Ausgabe des Verify-Schritts führt die konkrete Umsetzung jeder ID auf. Nach einem Konflikt den angefangenen Branch untersuchen und erst mit geprüftem Plan neu ansetzen.
+4. Den geprüften Plan im Referenzzweig festschreiben und von einem sauberen stabilen 3.4.1-Referenzbranch `python3 custom/port.py port <Version>` ausführen. Die funktionalen Commits werden einzeln übertragen. Die 13 historischen Wake-Commits werden über ihre expliziten Referenz-Commits und stabilen Patch-IDs zugeordnet; Cherry-Picks behalten diese Herkunft. Jeder fehlende Patchentscheid stoppt den Port vor der Branch-Erstellung. Die Ausgabe des Verify-Schritts führt die konkrete Umsetzung jeder ID auf. Nach einem Konflikt den angefangenen Branch untersuchen und erst mit geprüftem Plan neu ansetzen.
 5. Signatur-, Plist-, Surface-Lifetime-, Audio-, Flip-, Family-Wake-, Display-Power-, ReBAR-, HDA-MSI- und Portierlogik-Tests über `custom/build.py` ausführen. NVIDIA-Patches werden beim frischen Build mit Fuzz 0 verifiziert. Die Verifikation bricht bei unvollständiger Patchliste, veränderten Commit- und Dateifingerprints, veraltetem Audio-Profil oder fehlgeschlagenen Tests ab. `receipt.json` entsteht erst nach Erfolg.
 6. Die Ausgabe mit dem letzten Referenzbuild vergleichen. Offizielle Änderungen an Metal und Encoder über Paket-/Binärfingerprints und Installnamen prüfen. Mit `sudo python3 custom/preflight.py <privater-buildordner>` eine separate Kernel Collection in den privaten Ausgabeordner schreiben. Die Eingabekopien brauchen root:wheel. Das Ergebnis und eventuell verbliebene Unterschiede im privaten Buildordner protokollieren. Preflight verlangt einen Build-Receipt mit vollständiger aktueller Patchzuordnung und allen erforderlichen Regressionstests. Historische Receipts bleiben als Nachweise ihres ursprünglichen Stands erhalten.
 7. Erst mit separater Installationsfreigabe eine Backuplessung des aktiven Stands und den eigentlichen Einbau planen. Danach den lesenden Boost-Check aus [Energieprofil](boost.md) ausführen und am Mac vier 4K-Modi bei 180/60/60/60 Hz, alle vier Audio-Endpunkte mitsamt tatsächlicher Wiedergabe, die Startwerte, Renderlast, Cursor/Fensterbewegung und längere Wiederholungsdauer testen. Die Beobachtung mit zwei, drei und vier aktiven Heads erfassen. Hardwarebestätigung und Langzeitergebnis getrennt vom Build dokumentieren.
 
-Die Upstream-Korrektur für Hardware-YUV420 wird im aktuellen 3.3-Plan über den Originalpatch und den NVIDIA-Patchkettentest abgedeckt. Das ursprüngliche GPU-Warte-Experiment ist als Patch archiviert und bleibt aus dem Build.
+Die Upstream-Korrektur für Hardware-YUV420 wird im aktuellen 3.4.1-Plan über den Originalpatch und den NVIDIA-Patchkettentest abgedeckt. Das ursprüngliche GPU-Warte-Experiment ist als Patch archiviert und bleibt aus dem Build.
 
 ## H.264-Fix für GB203
 

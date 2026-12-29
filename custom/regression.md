@@ -1,4 +1,6 @@
-# Technische Referenz für NullMoth 3.3
+# Technische Referenz und historische NullMoth-3.3-Messungen
+
+Die aktuelle stabile Produktivreferenz ist Custom 3.4.1. Die [Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert Freigabe, Buildidentitäten und unveränderte 30 Pflichtpatches; die folgenden 3.3-Messungen bleiben als Vergleichsbasis erhalten.
 
 Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 180 Hz, zwei weitere Zweige über DP-HDMI und der TV über AVR, je 60 Hz. Die letzten bestätigten Namen sind LG ULTRAGEAR, LG ULTRAFINE, HDMI MATRIX und DENON-AVR.
 
@@ -9,11 +11,11 @@ Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 1
 | NVAccel | `E8D701C8-FB9C-3EA2-8BF3-F439DDAE6A76` | `E23AFCBC-FD59-3C86-998C-7D7415666CAF` |
 | NMXAudio | `1737D9F3-C9D8-3D72-ACCF-514C4C18FE48` | dieselbe UUID, Gerätebindung über Info.plist |
 
-Die verbindliche Basis ist v3.3 (`8e5351e1367fa00663312415f3a371cf7aebfa05`). Die frühere 3.4.1-Referenz ist historisch. Der installierte 3.3-Stand verwendet das separat abgenommene BUG-001-Userland-Paar und die späteren NVRM/NVRMFB-Binärdateien aus 032. Der NVIDIA-Build verwendet 620.70.06. Der Wiederholungsbuild aus einem frischen Archiv hat 1121 RM- und 225 NVKMS-Objekte ohne Kompilierfehler erzeugt.
+Die damalige Basis war v3.3 (`8e5351e1367fa00663312415f3a371cf7aebfa05`). Der damals installierte 3.3-Stand verwendet das separat abgenommene BUG-001-Userland-Paar und die späteren NVRM/NVRMFB-Binärdateien aus 032. Der NVIDIA-Build verwendet 620.70.06. Der Wiederholungsbuild aus einem frischen Archiv hat 1121 RM- und 225 NVKMS-Objekte ohne Kompilierfehler erzeugt.
 
 ## H.264-Hardwareabnahme
 
-Der produktive 3.3-Build enthält BUG-001. IINA und VLC dekodierten die Referenzszene ohne sichtbare Artefakte bei 0,59–0,73 ms NVDEC-Engine-Zeit pro Frame. Ein einzelner Timeout (`-12909`, 1000 ms) blieb ohne beobachtete Auswirkung. [Hardwareabnahme und Rückweg](BUG-001-ABNAHME.md)
+Der damals produktive 3.3-Build enthält BUG-001. IINA und VLC dekodierten die Referenzszene ohne sichtbare Artefakte bei 0,59–0,73 ms NVDEC-Engine-Zeit pro Frame. Ein einzelner Timeout (`-12909`, 1000 ms) blieb ohne beobachtete Auswirkung. [Hardwareabnahme und Rückweg](BUG-001-ABNAHME.md)
 
 ## Sleep-/Wake-/HDA-Abnahme
 
