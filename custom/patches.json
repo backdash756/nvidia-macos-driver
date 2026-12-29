@@ -1115,8 +1115,8 @@
       "nvidia_version": "620.70.06",
       "nvidia_asset_sha256": "bc9fa156dcdc5e0ed19c3c9ea70cfe2b8c9a0fdc415426af1ba5c3a1f9a7238d",
       "reference_archives": {
-        "RM": "f2af15ee156710a8e6685846e9ad26d67a1957954da62d41765457d5b53b940d",
-        "NVKMS": "b9475288e046f1f04bdf0ed2689c8ed632d7aaac2651c0e05f8dd59c8c3f768d"
+        "RM": "5920b84eb9ff78ba9e92dc563259f44429be2433a850e93d546c772ae5f8ed13",
+        "NVKMS": "e5ff7df71d5c1b3855d7ed1c39330167c9c44809317d975cae6c9b05163cdbc1"
       },
       "patches": {
         "NM-180": {
@@ -1128,63 +1128,63 @@
         "NM-ELD": {
           "state": "applied",
           "files": {
-            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "d10751227890ec922c8eb309cbbc992c39a5ea66034c4e28488c3e5e0acdab3e",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
             "kexts/NVRMFB/nvrm_eld.h": "e4650a94dcce028cc63a959fae4cf78dd50288409aa208997e7957ab1c26aace"
           }
         },
         "NM-HOME": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
             "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
           }
         },
         "NM-VBLANK-TRACE": {
           "state": "applied",
           "files": {
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
           }
         },
         "NM-READY": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-CONTENDED": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
           }
         },
         "NM-DEFAULTS": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-CACHE16": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "d5eaefc72537fac0741ceb05d26c9f007e292523c23029f5d46a9606e467df00"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
           }
         },
         "NM-GATE-TRACE": {
           "state": "applied",
           "files": {
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
           }
         },
         "NM-MULTIHEAD": {
           "state": "applied",
           "files": {
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "31a41dd025f4c5cffc6b0939748ec73798502c1ea4765eb6b8c5a34e0b7765d4"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
           }
         },
         "NM-AUDIO-PLIST": {
@@ -1196,8 +1196,8 @@
         "NM-NVKMS-BUILD": {
           "state": "applied",
           "files": {
-            "build/build_kms620.sh": "9789bfc1ab758cc2d82833d62a9907c73fdbec0c0ad5a12b2a67b96f65051584",
-            "build/build_rm620.sh": "3f7f5e0c0e57b13b418110ecbd318624efe9f952ea60ba81fe22f0afcdef27d8"
+            "build/build_kms620.sh": "c9db5afa959311926c3f563394707c6d9a59dc232f29e0ac23ecef1dad57b4d6",
+            "build/build_rm620.sh": "359bd31bdbc12a79586477bb47598d4feb7a3757cf25994904a440d96eccb7c9"
           }
         },
         "UP-YUV420": {
@@ -1226,6 +1226,235 @@
             "tools/test_nvencvt_selection.py": "e6360a0822b80367800d6c2550f91a89d9793ae9d23628195a1c3a82332d11ef",
             "vendor/nvenc/vt/nvencvt_dec.c": "34130897d78a6ca76397c05c31a8d24ad092185041053316c0e1c1b0c0865931"
           }
+        },
+        "NM-WAKE-ACK-TRACE": {
+          "state": "applied",
+          "reference_commit": "7d7d2931e632460a8bed6fcc6bd1bacb504df6c9",
+          "files": {
+            "custom/WAKE-RECOVERY-018.md": "a2c58a5c582cf36962de4381fba8612d3e03ecf2e8089da3d5f43e506eba1117",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+          },
+          "tests": [
+            "tools/test_family_wake.py"
+          ]
+        },
+        "NM-WAKE-NOTIFIER-TRACE": {
+          "state": "applied",
+          "reference_commit": "27213fd6c48a1ba08ad51965a4752adb6cc521bc",
+          "files": {
+            "custom/WAKE-NOTIFIER-020.md": "5e41d6cfb0237e9986164d701aeae3b6e854d2a8116a571c8bb227bb97fd1c3f",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+          },
+          "tests": [
+            "tools/test_family_wake.py"
+          ]
+        },
+        "NM-WAKE-FAMILY": {
+          "state": "applied",
+          "reference_commit": "40dac437bcbcd573dd97ecbfbbdf1436838b1da0",
+          "files": {
+            "custom/WAKE-AUDIO-021.md": "91aa7dd4f6007aa1fd667c8a8671ae9d26e3691c78071b48cf22693153a976dc",
+            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "tools/test_display_power_retry.py": "2e8e8fdc36798acafeaab21afe6def605cbc977679bb2b8abedc52d9d6d06e53",
+            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580"
+          },
+          "tests": [
+            "tools/test_family_wake.py",
+            "tools/test_display_power_retry.py"
+          ]
+        },
+        "NM-WAKE-CODEC": {
+          "state": "applied",
+          "reference_commit": "8e5ddcc727dd657952db74830aaf2c6a720da4fb",
+          "files": {
+            "custom/WAKE-CODEC-022.md": "e0bdeda675641b23b0b93fe08c3eb3b14fa3b31ac7ae5bfbae28bebff16ead09",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "tools/test_audio_wake_guard.py": "35f897509736fef3428c70e7f8b2eb318a7dc64f585be21847e5ea0ae9e57984",
+            "tools/test_display_power_retry.py": "2e8e8fdc36798acafeaab21afe6def605cbc977679bb2b8abedc52d9d6d06e53",
+            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580"
+          },
+          "tests": [
+            "tools/test_audio_wake_guard.py",
+            "tools/test_family_wake.py",
+            "tools/test_display_power_retry.py",
+            "tools/test_nvrmfb_hotplug_lifecycle.py",
+            "tools/test_fb_hotplug_poll.py",
+            "tools/test_nvrmfb_audio_match.cpp"
+          ]
+        },
+        "NM-WAKE-REBAR": {
+          "state": "applied",
+          "reference_commit": "573c9ca4ffa8c800a05509404f8d4104262a13b8",
+          "files": {
+            "custom/WAKE-REBAR-023.md": "0de303719a25ee8c653ec3220ad881515648871187ae75586867611243544f92",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "tools/test_bar1_move_quiesce.py": "26acc64b9701dc98d9184a7996dce54b33edbf1577ba6cb06bcff6f5137193bd"
+          },
+          "tests": [
+            "tools/test_bar1_move_quiesce.py"
+          ]
+        },
+        "NM-HDA-TRANSPORT-TRACE": {
+          "state": "applied",
+          "reference_commit": "4e3ba41ae20fba84cdefb908f1ae5ee021210f72",
+          "files": {
+            "custom/WAKE-HDA-TRANSPORT-024.md": "d09d1ad320eb5296a3b870c47399dc5b775ec7604ebda2283f7e2260d39ad9fe",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9",
+            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214"
+          },
+          "tests": [
+            "tools/test_hda_trace.py"
+          ]
+        },
+        "NM-HDA-IRQ-TRACE": {
+          "state": "applied",
+          "reference_commit": "a7cb24d5712c13da4a7d17fd827a944382f0bb77",
+          "files": {
+            "custom/WAKE-HDA-IRQ-025.md": "7928146391ebdd8f3b4e125156fa2439b41c7a5adb67938fbd435ec2684508d2",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9",
+            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214"
+          },
+          "tests": [
+            "tools/test_hda_trace.py"
+          ]
+        },
+        "NM-HDA-MSI-REPAIR": {
+          "state": "applied",
+          "reference_commit": "b4975434fd303918ed0515a3c8009171f4edfa89",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
+          ]
+        },
+        "NM-HDA-MSI-SNAPSHOT": {
+          "state": "applied",
+          "reference_commit": "110ffe4df883a923088ec670c37ca03e8cdef712",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py"
+          ]
+        },
+        "NM-HDA-MSI-TOPOLOGY": {
+          "state": "applied",
+          "reference_commit": "4701adddc25daf8bd37d1d668f0929beb12ebafc",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
+          ]
+        },
+        "NM-HDA-MSI-EARLY": {
+          "state": "applied",
+          "reference_commit": "925974a4cde01455c1fbbac2526a849a041b538d",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py"
+          ]
+        },
+        "NM-HDA-MSI-BME": {
+          "state": "applied",
+          "reference_commit": "f9d7f25bbc26bd5a3f7a6e559cb128bb06bfa6e0",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py",
+            "tools/test_hda_msi_repair.cpp"
+          ]
+        },
+        "NM-HDA-MSI-NATIVE-PM": {
+          "state": "applied",
+          "reference_commit": "81e7ce778180520a097d4f1a3fcb7cb1f7fc36db",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+          },
+          "tests": [
+            "tools/test_hda_msi_timing.py",
+            "tools/test_audio_wake_guard.py",
+            "tools/test_family_wake.py",
+            "tools/test_hda_msi_repair.cpp"
+          ]
+        },
+        "NM-IOMMU-DMA": {
+          "state": "applied",
+          "reference_commit": "d156d44a050dc0336a9e3f7ecb240c8efe7409e8",
+          "files": {
+            "kexts/NMIntelFB/intelfb.cpp": "68bbbfb351991fa0151352c9d4662ffe00a0124e98f482ead634b0f22368e877",
+            "kexts/NVRM/Info.plist": "60a127d44eb2c8d331b68c4125c85eb6337fe6002d3f611a7cd9c94df9603b13",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
+            "kexts/NVRM/nv-xnu.h": "cf8599f9251cdc9d514cb380fc3e7b35b9094fed26373c6d40e2a04d93f5c3a6",
+            "kexts/NVRM/nv_dma_segments.h": "7bc2396d2fafcd7ae0bbc1d87ef3fb8a4256d37f60ece63b589ebd28b82a8cb3",
+            "kexts/NVRM/nvrm_pageoff.c": "b085801cc44aa994ea5ea109bdfcdc5503ba6c8e2eb0ea7128a4919a07fab294",
+            "kexts/NVRM/nvrm_pageoff_lifecycle.h": "47de636ead9ed2eecc622039979df0e37c2398117da1c4f334e7a9b159bcfef7",
+            "kexts/NVRM/nvrm_surfshare.cpp": "7bf03061b5b47d83ccbb0e757d451e4db94ef76ea4d6b32162f66231accc25ce",
+            "kexts/NVRM/nvrm_surfshare_abi.h": "fbff31b8633b1e19bf17160b25ca881635121163e1ac39d1478cf4605edaad96",
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
+            "kexts/NVRM/patches/620-pageoff-dma-retirement.patch": "91a252262aafc39c8e40cf5e14d659372c9f40ca0c04c0812166e69d1f7af0a3",
+            "kexts/NVRMFB/nvrm_surfshare_abi.h": "5671b0e5d91369f10935c4c9c4231b62b4a7af502e68758708684273037c10cc",
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3",
+            "tools/test_nvrm_pageoff_lifecycle.c": "a5bc9e8402062ceacae04f2ac7d4e38d3686f61fc9ebf1a79df3b42e7d16dae3"
+          },
+          "tests": [
+            "tools/test_nv_dma_segments.cpp",
+            "tools/test_nvrm_pageoff_lifecycle.c"
+          ]
+        },
+        "NM-IOMMU-HOST-CONTIG": {
+          "state": "applied",
+          "reference_commit": "cf6f468fa2a07a5f337b69f1a81ffd52a24771f7",
+          "files": {
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3"
+          },
+          "tests": [
+            "tools/test_nv_dma_segments.cpp"
+          ]
+        },
+        "NM-IOMMU-HDA-WAKE": {
+          "state": "applied",
+          "reference_commit": "d9308f1ee5dee4131899cd8b7882995a774f0e07",
+          "files": {
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+          },
+          "tests": [
+            "tools/test_hda_msi_repair.cpp",
+            "tools/test_hda_msi_timing.py",
+            "tools/test_audio_wake_guard.py",
+            "tools/test_family_wake.py"
+          ]
         }
       },
       "tests": [
@@ -1235,7 +1464,20 @@
         "tools/test_nvrmfb_audio_config.py",
         "tools/test_surface_pending_lifetime.py",
         "tools/test_surface_alloc_bound.py",
-        "tools/test_flip_latch_counters.py"
+        "tools/test_flip_latch_counters.py",
+        "tools/test_family_wake.py",
+        "tools/test_display_power_retry.py",
+        "tools/test_audio_wake_guard.py",
+        "tools/test_bar1_move_quiesce.py",
+        "tools/test_hda_trace.py",
+        "tools/test_hda_msi_timing.py",
+        "tools/test_hda_msi_repair.cpp",
+        "custom/test_port_policy.py",
+        "tools/test_nvrmfb_hotplug_lifecycle.py",
+        "tools/test_fb_hotplug_poll.py",
+        "tools/test_nvrmfb_audio_match.cpp",
+        "tools/test_nv_dma_segments.cpp",
+        "tools/test_nvrm_pageoff_lifecycle.c"
       ]
     }
   },
