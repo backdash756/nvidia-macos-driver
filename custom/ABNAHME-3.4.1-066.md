@@ -4,7 +4,7 @@ Custom 3.4.1 ist der neue stabile Referenzstand für RTX 5080 mit vier Displays 
 
 ## Quell- und Binärprovenienz
 
-Der hardwareabgenommene Build stammt exakt aus `f6c387df223cc63164a38f6b66259104bd961363` auf Basis des offiziellen v3.4.1-Tags `f2ca179bedcfb96eeff35aec2947648a434850c2`. Der Abnahmetag bewahrt den geprüften Buildquellstand. Der stabile Referenzzweig enthält zusätzlich diese administrative Freigabe und das aktualisierte Inventar. 30/30 Pflichtpatches nebst BOOST=apps, 27 Custom-Testprogramme, elf zusätzliche Upstream-Testprogramme und die reproduzierten NVIDIA-Archive wurden erfolgreich geprüft. Die vorausgegangene private authentifizierte AuxKC hatte elf Einträge.
+Der hardwareabgenommene lokale Build stammt aus `f6c387df223cc63164a38f6b66259104bd961363`. Für die Veröffentlichung wurden ausschließlich Commit-Metadaten bereinigt. Der öffentliche Buildquellstand `809a32efbd0cedf2a37cc1a0dfd9bdf3bd316aec` besitzt exakt denselben Git-Baum `c5b7f237c5477997581622d9a3e8e04066eb334c`. Der Build basiert auf dem offiziellen v3.4.1-Tag `f2ca179bedcfb96eeff35aec2947648a434850c2`. Der öffentliche Abnahmetag markiert den quellbaumgleichen Stand. Der ursprüngliche lokale Buildcommit bleibt für die Installationsbelege erhalten. Der stabile Referenzzweig enthält zusätzlich diese administrative Freigabe und das aktualisierte Inventar. 30/30 Pflichtpatches nebst BOOST=apps, 27 Custom-Testprogramme, elf zusätzliche Upstream-Testprogramme und die reproduzierten NVIDIA-Archive wurden erfolgreich geprüft. Die vorausgegangene private authentifizierte AuxKC hatte elf Einträge.
 
 | Komponente | Geladene Version | Geladene Mach-O-UUID |
 | --- | --- | --- |

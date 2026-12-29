@@ -1481,7 +1481,7 @@
       ],
       "hardware_acceptance": {
         "tag": "custom-accepted/3.4.1-066",
-        "commit": "f6c387df223cc63164a38f6b66259104bd961363",
+        "commit": "809a32efbd0cedf2a37cc1a0dfd9bdf3bd316aec",
         "date": "2026-12-29",
         "scope": "RTX 5080, four displays, previously accepted custom functionality including IOMMU and sleep/wake, production OpenCore 066, Tahoe 26.7.1/25G241. Owner explicitly confirmed all practical hardware acceptance tests and no functional regressions; loaded versions, UUIDs, installed binary hashes and authenticated AuxKC independently verified. Existing XHCI issue remains a separate work item.",
         "uuids": {
@@ -1490,7 +1490,9 @@
           "NVRMFB": "7FBC28A7-F136-3F26-9816-0E435DB69368",
           "NVAccel": "8648856B-69C7-3AD4-A66F-9F765478CEFC",
           "NVRMAGDC": "059E615B-FDE1-32F7-8B95-1758F5CEA849"
-        }
+        },
+        "local_build_commit": "f6c387df223cc63164a38f6b66259104bd961363",
+        "source_tree": "c5b7f237c5477997581622d9a3e8e04066eb334c"
       }
     }
   },
