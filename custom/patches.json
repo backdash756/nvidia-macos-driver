@@ -705,6 +705,28 @@
         "8648856B",
         "7FBC28A7"
       ]
+    },
+    {
+      "id": "NM-HEVC-USERD-READBACK",
+      "component": "NVMTLDriver/libnvdec_hevc",
+      "description": "Read USERD GPPut back after the store fence before notifying NVDEC on the reviewed GB203 package",
+      "depends_on": [
+        "BUG-001"
+      ],
+      "reference_commit": "9f1a30923880808afa5aabdf973dbbe5d3544908",
+      "patch_id": "94bec5870b3c8c90c9c28dce2b006dbc4000d1e0",
+      "files": [
+        "custom/build.py",
+        "custom/hevc_submit.py",
+        "custom/port.py",
+        "custom/preflight.py",
+        "custom/test_hevc_submit.py"
+      ],
+      "tests": [
+        "custom/test_hevc_submit.py",
+        "custom/diagnostics/test_vt_decode.py"
+      ],
+      "hardware_acceptance": "GB203 25G450 isolated decoder A/B, see custom/regression.md"
     }
   ],
   "built_only": {
@@ -1454,6 +1476,22 @@
             "tools/test_hda_msi_timing.py",
             "tools/test_audio_wake_guard.py",
             "tools/test_family_wake.py"
+          ]
+        },
+        "NM-HEVC-USERD-READBACK": {
+          "state": "applied",
+          "files": {
+            "custom/build.py": "bf005fec83568af55f60c908e568e538ad813476c3ba2f9c4b362d515ec38f6c",
+            "custom/hevc_submit.py": "1f58dedfac44795a1f3d9fa0a227a4bcef1ef9c6dce625622bd5066b489ab069",
+            "custom/port.py": "34f46bc51d9ef5368bec1bfbfdfb3ec366ddd52884ddc57d4883cb592f196d0d",
+            "custom/preflight.py": "30a1cc74880f4a7a4c37326d5b0640b2e846e193123724e0fde07e340b01a233",
+            "custom/test_hevc_submit.py": "5a56b0db4031658df3f95c2c5854046b788aef44548a654b17b5ba7312af6b1d",
+            "custom/diagnostics/test_vt_decode.py": "a05229a553869db7bfda04117aa04564bc2fdeefaa81d2ce9dcc0069e4d6c402",
+            "custom/diagnostics/check_vt_decode.py": "f873dd3d2e5ec89423aa77d3229bdc336089f00b0a05680f1ce68c904d468f4e"
+          },
+          "tests": [
+            "custom/test_hevc_submit.py",
+            "custom/diagnostics/test_vt_decode.py"
           ]
         }
       },
