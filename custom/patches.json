@@ -727,6 +727,27 @@
         "custom/diagnostics/test_vt_decode.py"
       ],
       "hardware_acceptance": "GB203 25G450 isolated decoder A/B, see custom/regression.md"
+    },
+    {
+      "id": "NM-NVENC-USERD-READBACK",
+      "component": "NVMTLDriver/NVENC",
+      "description": "Read USERD GPPut before the NVENC doorbell on reviewed AVC and HEVC providers",
+      "depends_on": [
+        "NM-HEVC-USERD-READBACK"
+      ],
+      "reference_commit": "bd58aa0e3aff4a8a9f6d44e3739841b75bc292d8",
+      "patch_id": "1b2cbb2b33ffaac50c76c182d256d30e33de008e",
+      "files": [
+        "custom/build.py",
+        "custom/nvenc_submit.py",
+        "custom/port.py",
+        "custom/preflight.py",
+        "custom/test_nvenc_submit.py"
+      ],
+      "tests": [
+        "custom/test_nvenc_submit.py"
+      ],
+      "hardware_acceptance": "GB203 25G450: validate 4500 frames per hardware encoder, timestamps and content. Keep exclusive ownership."
     }
   ],
   "built_only": {
@@ -1481,10 +1502,10 @@
         "NM-HEVC-USERD-READBACK": {
           "state": "applied",
           "files": {
-            "custom/build.py": "bf005fec83568af55f60c908e568e538ad813476c3ba2f9c4b362d515ec38f6c",
+            "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
             "custom/hevc_submit.py": "1f58dedfac44795a1f3d9fa0a227a4bcef1ef9c6dce625622bd5066b489ab069",
-            "custom/port.py": "34f46bc51d9ef5368bec1bfbfdfb3ec366ddd52884ddc57d4883cb592f196d0d",
-            "custom/preflight.py": "30a1cc74880f4a7a4c37326d5b0640b2e846e193123724e0fde07e340b01a233",
+            "custom/port.py": "e8c9b49897c578090c16ee5bfe7bfee3a99bc5133af115f6fc1863ce0a8019cb",
+            "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
             "custom/test_hevc_submit.py": "5a56b0db4031658df3f95c2c5854046b788aef44548a654b17b5ba7312af6b1d",
             "custom/diagnostics/test_vt_decode.py": "a05229a553869db7bfda04117aa04564bc2fdeefaa81d2ce9dcc0069e4d6c402",
             "custom/diagnostics/check_vt_decode.py": "f873dd3d2e5ec89423aa77d3229bdc336089f00b0a05680f1ce68c904d468f4e"
@@ -1492,6 +1513,19 @@
           "tests": [
             "custom/test_hevc_submit.py",
             "custom/diagnostics/test_vt_decode.py"
+          ]
+        },
+        "NM-NVENC-USERD-READBACK": {
+          "state": "applied",
+          "files": {
+            "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
+            "custom/nvenc_submit.py": "eb5e02c15263c39e4a98c0ed2d6758bd21f1fd8ce70862ba9e15c385f832a1d9",
+            "custom/port.py": "e8c9b49897c578090c16ee5bfe7bfee3a99bc5133af115f6fc1863ce0a8019cb",
+            "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
+            "custom/test_nvenc_submit.py": "7f31f2165922489928515378e5ae26297a030d38a9d506a7d7e371067b52c3ce"
+          },
+          "tests": [
+            "custom/test_nvenc_submit.py"
           ]
         }
       },
