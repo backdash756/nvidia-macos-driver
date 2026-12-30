@@ -59,3 +59,25 @@ Die HOME-Rückkehr vor den neuen Pixeln erklärt, wie auf Direkt-Scanout länger
 | 24. Dezember | NVRM `BC930DBC`, NVRMFB `7FBC28A7` | Gemeinsamer Paarbuild aus 032, Vier-Monitor-Wake und Wiederholbarkeit bestätigt. |
 
 Die öffentliche Referenz archiviert die Quellpatches. Der private Arbeitsindex verweist auf die ursprünglichen Messungen, Buildlogs und vorhandenen Backups. Die gemeinsame Trace-Headerdatei enthält die Vereinigung der in den unabhängig erstellten Kexts verwendeten Event-Nummern. Die produktive Ereigniscodierung blieb gleich. Der GPU-Wartepatch für Ereignis 33 bleibt im Archiv. Die Diagnose arbeitet mit privilegierten Opt-in-Snapshots. Rohdaten können Speicheradressen enthalten und bleiben lokal.
+
+## VideoToolbox auf GB203 – 30.12.2026
+
+**Offen für Standard-FFmpeg.** Tahoe 25G450, Custom 3.4.1, FFmpeg 9.0.2 und libavcodec 63.1.102.
+Keine Änderung an den 30 Pflichtpatches. Ein zusätzlicher Treiberpatch setzt eine erfolgreiche Abnahme mit dem unveränderten Client voraus.
+
+* Bei kaltem AVC-Encoding lädt der Standardprozess laut dyld vor Create −12908 weder das Metal-Plugin noch die NullMoth-Codecs. Eine Änderung innerhalb der Metal-Geräteinitialisierung allein kann diesen Aufruf nicht reparieren. Bei HEVC-Encoding und den Decoderproben werden die Bibliotheken geladen. Das beweist keine rechtzeitige Auswahl. Die [Video-Bibliotheken](../docs/PROVENANCE.md) für GB203 werden teilweise außerhalb des Baums gebaut.
+* Nach Metal-Initialisierung liefern je Codec beide Auflösungen Hardware-Samples. Die unabhängige Suche gelingt vor Create, scheitert während der aktiven Sitzung auch mit expliziter Anbieter-ID und gelingt unmittelbar nach Invalidate wieder. Die aktive Sitzung liefert 65 AVC- bzw. 64 HEVC-Schlüssel einschließlich AverageBitRate. Diese API ist von der separaten Suche in FFmpeg zu unterscheiden.
+* Eine isolierte Client-Variante mit früher Geräteinitialisierung und an NullMoth-ID und Hardwarewert gebundener Sitzungsabfrage besteht die vier Encode-Fälle (je acht Bilder) und je 900 Bilder in 720p. Standard scheitert bei allen sechs Fällen. Keine Freigabe der Variante als Systemersatz.
+* AVC mit Hardwarepflicht gelingt im Vergleichsclient roh, als MP4 ohne Discard-Markierung und mit 300 Referenzbildern. Beim Remux des einzigen IDR mit Stream Copy die Bildzahl der Softwarekontrolle prüfen. Die ursprüngliche MP4 mit Edit List hat trotz Exit 0 kein ausgegebenes Bild.
+* FFmpeg setzt bei HEVC standardmäßig Enable statt Require. Der streng instrumentierte Client verlangt Require und prüft zusätzlich die Hardwareeigenschaft. 5/5 Bilder in 720p und 8/8 in UHD sowie eine wiederholte UHD-Sequenz mit 900/900 Bildern gelangen. Beim bewegten 720p-Langlauf meldete nvd265 nach 515 Bildern Timeout und VT −12909. Derselbe Stream bestand mit zweifacher Echtzeit-Zuführung 900/900. Die Ursache bleibt offen. Kein generelles Tempolimit daraus ableiten.
+
+### Prüfung bei Updates
+
+BUG-001 samt GB203-Auswahl und XPC-Pfad erhalten. Kaltstart, Registrierung, Suche vor und während der Sitzung sowie Hardwareverwendung getrennt messen. Zusätzlich zu den Hosttests lässt sich die Auswertung ohne GPU prüfen.
+
+```sh
+python3 -B custom/diagnostics/test_vt_decode.py
+python3 custom/diagnostics/check_vt_decode.py decode.log download.md5 software.md5 300 0
+```
+
+Der letzte Parameter ist der tatsächliche CLI-Exit. Voraussetzung sind das ausführliche Protokoll mit Create- und Hardwarestatus pro Sitzung sowie zwei framemd5-Dateien in NV12 für dieselbe Eingabe. Der Prüfer lehnt fehlende Statusangaben, Softwarebetrieb, Timeouts, unvollständige Ausgabe und abweichenden Bildinhalt ab. Dieser Offline-Test ersetzt keine Hardwareabnahme.
