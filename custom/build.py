@@ -17,6 +17,7 @@ import tempfile
 import boost
 import bug001_userland
 import hevc_submit
+import nvenc_submit
 from nmx_audio import adjust
 from port import ROOT, git, sha256, verify_version
 
@@ -248,12 +249,15 @@ def prepare(args):
         companions["NMIntelFB"] = install_built_kext(build_path / "NMIntelFB/NMIntelFB.kext", libs / "NullMoth/kexts/NMIntelFB.kext", "NMIntelFB")
         companions["NMIntelFBVirtual"] = describe(build_path / "NMIntelFB/NMIntelFBVirtual.kext", "NMIntelFBVirtual", signed=False)
     metal = libs / "GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
+    nvenc_receipt = None
+    if patches.get(nvenc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
+        nvenc_receipt = nvenc_submit.apply(metal)
     hevc_receipt = None
     if patches.get(hevc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
         hevc_receipt = hevc_submit.apply(metal / hevc_submit.LIB)
-        if not rebuild_userland:
-            run("codesign", "--force", "--sign", "-", metal.parents[1])
-            run("codesign", "--verify", "--deep", "--strict", metal.parents[1])
+    if (nvenc_receipt or hevc_receipt) and not rebuild_userland:
+        run("codesign", "--force", "--sign", "-", metal.parents[1])
+        run("codesign", "--verify", "--deep", "--strict", metal.parents[1])
     bug001_receipt = None
     if rebuild_userland:
         bug001_receipt = bug001_userland.build_pair(
@@ -286,6 +290,8 @@ def prepare(args):
                "status": "staged / hardware and installation approval pending",
                "historical_hardware_acceptance": plan.get("hardware_acceptance"),
                "iommu_hardware_acceptance": plan.get("iommu_hardware_acceptance"), "companion_kexts": companions}
+    if nvenc_receipt:
+        receipt["nvenc_submit"] = nvenc_receipt
     if hevc_receipt:
         receipt["hevc_submit"] = hevc_receipt
     if bug001:

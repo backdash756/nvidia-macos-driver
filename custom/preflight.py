@@ -8,6 +8,7 @@ import subprocess
 
 from build import describe, regression_test_paths, system_fingerprints
 import hevc_submit
+import nvenc_submit
 from bug001_userland import inspect_pair
 from port import git, verify_version
 
@@ -46,6 +47,10 @@ def preflight(folder):
         bundle = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle"
         if inspect_pair(bundle) != receipt["bug_001"]["binaries"]:
             raise ValueError("BUG-001 plugin and decoder no longer match the build receipt")
+    if patches.get(nvenc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
+        metal = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
+        if receipt.get("nvenc_submit") != nvenc_submit.inspect(metal):
+            raise ValueError("NVENC providers do not match the reviewed submission fix")
     if patches.get(hevc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
         decoder = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS" / hevc_submit.LIB
         expected = {"input": hevc_submit.SOURCE, "output": hevc_submit.OUTPUT}

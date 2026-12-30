@@ -50,10 +50,12 @@ def release(version):
     # No later release may inherit this exception.
     if version == "3.3":
         config = dict(config, patches=[p for p in config["patches"]
-                                      if p["id"] != "NM-HEVC-USERD-READBACK"])
+                                      if p["id"] not in {"NM-HEVC-USERD-READBACK", "NM-NVENC-USERD-READBACK"}])
     ids = {patch["id"] for patch in config["patches"]}
     if version != "3.3" and "NM-HEVC-USERD-READBACK" not in ids:
         raise ValueError("missing mandatory HEVC submission review")
+    if version != "3.3" and "NM-NVENC-USERD-READBACK" not in ids:
+        raise ValueError("missing mandatory NVENC submission review")
     if set(plan["patches"]) != ids:
         raise ValueError(f"{version}: the release plan must account for exactly {sorted(ids)}")
     if git("rev-parse", f"refs/tags/v{version}^{{commit}}") != plan["tag"]:
