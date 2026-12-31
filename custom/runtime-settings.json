@@ -29,6 +29,9 @@
         "default_config_sha256": "2e0c42d95dc7b28162003b910b179921279867b8f59ee143f540d3e189526a2f"
       },
       "3.4.1": {
+        "patched_sources": {
+          "plugin/NVMTLObjects.m": "1114c3ec450cbd45d18835760ecba8b828f3260e332975d07dc94ba1c3b407df"
+        },
         "sources": {
           "nvk/nvk-macos.patch": "d8c6b112c1f6b86a89035fbc484da128aa86191fadd21a81f63badb25035984b",
           "nvk/nvk-perf-boost-burst.patch": "301229c0b0e598591f693c5f37b1f22b1cd5c17c8b877311a1b4a828e4283d30",

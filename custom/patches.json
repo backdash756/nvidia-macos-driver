@@ -748,6 +748,22 @@
         "custom/test_nvenc_submit.py"
       ],
       "hardware_acceptance": "GB203 25G450: validate 4500 frames per hardware encoder, timestamps and content. Keep exclusive ownership."
+    },
+    {
+      "id": "NM-PIXEL-SAMPLER-VARYLINK",
+      "component": "NVMTL",
+      "description": "Preserve shader reflection for pixel-coordinate sampler pipelines",
+      "depends_on": [],
+      "reference_commit": "016f1d7e2ac5c6cdd95cfd1cd18d63e876e551ef",
+      "patch_id": "1da6bd9cde517c06a53a5e550ff192a211a3bc9e",
+      "files": [
+        "plugin/NVMTLObjects.m",
+        "tools/test_pixel_sampler_varylink.py"
+      ],
+      "tests": [
+        "tools/test_pixel_sampler_varylink.py"
+      ],
+      "hardware_acceptance": "Fresh-process GL rectangle draws and Metal pixel samplers with a subset of varyings, preview and Syphon against source."
     }
   ],
   "built_only": {
@@ -1504,7 +1520,7 @@
           "files": {
             "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
             "custom/hevc_submit.py": "1f58dedfac44795a1f3d9fa0a227a4bcef1ef9c6dce625622bd5066b489ab069",
-            "custom/port.py": "e8c9b49897c578090c16ee5bfe7bfee3a99bc5133af115f6fc1863ce0a8019cb",
+            "custom/port.py": "2e0687d9b8d559f5e6c38b0cbb370a6eb4c161330a6349ea55c7bcd3460d481c",
             "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
             "custom/test_hevc_submit.py": "5a56b0db4031658df3f95c2c5854046b788aef44548a654b17b5ba7312af6b1d",
             "custom/diagnostics/test_vt_decode.py": "a05229a553869db7bfda04117aa04564bc2fdeefaa81d2ce9dcc0069e4d6c402",
@@ -1520,12 +1536,23 @@
           "files": {
             "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
             "custom/nvenc_submit.py": "eb5e02c15263c39e4a98c0ed2d6758bd21f1fd8ce70862ba9e15c385f832a1d9",
-            "custom/port.py": "e8c9b49897c578090c16ee5bfe7bfee3a99bc5133af115f6fc1863ce0a8019cb",
+            "custom/port.py": "2e0687d9b8d559f5e6c38b0cbb370a6eb4c161330a6349ea55c7bcd3460d481c",
             "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
             "custom/test_nvenc_submit.py": "7f31f2165922489928515378e5ae26297a030d38a9d506a7d7e371067b52c3ce"
           },
           "tests": [
             "custom/test_nvenc_submit.py"
+          ]
+        },
+        "NM-PIXEL-SAMPLER-VARYLINK": {
+          "reference_commit": "016f1d7e2ac5c6cdd95cfd1cd18d63e876e551ef",
+          "state": "applied",
+          "files": {
+            "plugin/NVMTLObjects.m": "1114c3ec450cbd45d18835760ecba8b828f3260e332975d07dc94ba1c3b407df",
+            "tools/test_pixel_sampler_varylink.py": "d4d960fbf0e3b93a48011e9e0ef29930d8068d0bfe0df84a60830368dd0c26b6"
+          },
+          "tests": [
+            "tools/test_pixel_sampler_varylink.py"
           ]
         }
       },
@@ -1549,7 +1576,8 @@
         "tools/test_fb_hotplug_poll.py",
         "tools/test_nvrmfb_audio_match.cpp",
         "tools/test_nv_dma_segments.cpp",
-        "tools/test_nvrm_pageoff_lifecycle.c"
+        "tools/test_nvrm_pageoff_lifecycle.c",
+        "tools/test_pixel_sampler_varylink.py"
       ],
       "hardware_acceptance": {
         "tag": "custom-accepted/3.4.1-066",

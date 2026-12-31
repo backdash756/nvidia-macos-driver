@@ -46,16 +46,18 @@ def release(version):
     plan = config["releases"].get(version)
     if not plan:
         raise ValueError(f"{version}: add a reviewed release plan and exact tag SHA first")
-    # The archived 3.3 plan predates this release-specific binary change.
+    # The archived 3.3 plan predates these additions.
     # No later release may inherit this exception.
     if version == "3.3":
         config = dict(config, patches=[p for p in config["patches"]
-                                      if p["id"] not in {"NM-HEVC-USERD-READBACK", "NM-NVENC-USERD-READBACK"}])
+                                      if p["id"] not in {"NM-HEVC-USERD-READBACK", "NM-NVENC-USERD-READBACK", "NM-PIXEL-SAMPLER-VARYLINK"}])
     ids = {patch["id"] for patch in config["patches"]}
     if version != "3.3" and "NM-HEVC-USERD-READBACK" not in ids:
         raise ValueError("missing mandatory HEVC submission review")
     if version != "3.3" and "NM-NVENC-USERD-READBACK" not in ids:
         raise ValueError("missing mandatory NVENC submission review")
+    if version != "3.3" and "NM-PIXEL-SAMPLER-VARYLINK" not in ids:
+        raise ValueError("missing mandatory pixel sampler varying review")
     if set(plan["patches"]) != ids:
         raise ValueError(f"{version}: the release plan must account for exactly {sorted(ids)}")
     if git("rev-parse", f"refs/tags/v{version}^{{commit}}") != plan["tag"]:
@@ -127,7 +129,7 @@ def verify_version(version):
     git("merge-base", "--is-ancestor", plan["tag"], "HEAD")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("the tracked build tree is dirty")
-    for path, digest in plan["boost"]["sources"].items():
+    for path, digest in (plan["boost"]["sources"] | plan["boost"].get("patched_sources", {})).items():
         if sha256(ROOT / path) != digest:
             raise ValueError(f"{version}: {path} differs from the reviewed boost source")
     patches = {}
