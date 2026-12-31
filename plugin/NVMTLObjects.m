@@ -4110,6 +4110,10 @@ static BOOL nvmtl_pixel_sampler_update(NSMutableDictionary *states, NSString *in
                     NVMTLFunction *vs=[NVMTLFunction new],*fs=ff?[NVMTLFunction new]:nil;
                     vs->_spirv=v;vs->_fname=vf->_fname;vs->_stage=vf->_stage;
                     if(fs){fs->_spirv=f;fs->_fname=ff->_fname;fs->_stage=ff->_stage;}
+                    // The variants carry SPIR-V only. Without the source functions' reflection nvmtl_varying_link cannot match the
+                    // fragment inputs to the vertex outputs by name, and a fragment shader that reads fewer varyings than the
+                    // vertex shader writes (GL_REPLACE on a rectangle texture) reads the wrong Location.
+                    vs->_refl=nvmtl_function_reflection(vf);if(fs)fs->_refl=nvmtl_function_reflection(ff);
                     nvmtl_gl_uniform_inherit(vs, vf);
                     nvmtl_gl_uniform_inherit(fs, ff);
                     MTLRenderPipelineDescriptor *desc=[_ps->_descriptor copy];desc.vertexFunction=vs;desc.fragmentFunction=fs;
