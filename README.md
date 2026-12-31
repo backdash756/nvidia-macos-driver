@@ -195,4 +195,4 @@ See `NOTICE` for third-party credits.
 
 ## RTX 5080 four-display custom builds
 
-See [the custom build and update guide](custom/README.md) for the patch inventory, verified 3.3 reference and private release build procedure.
+See [the custom build and update guide](custom/README.md) for the 33 mandatory patches, Custom 3.4.1 [revision 086](custom/regression.md#086--pixel-sampler) and private release build procedure.

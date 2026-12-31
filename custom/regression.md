@@ -1,6 +1,6 @@
 # Technische Referenz und historische NullMoth-3.3-Messungen
 
-Die aktuelle stabile Produktivreferenz ist Custom 3.4.1. Die [Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert Freigabe, Buildidentitäten und unveränderte 30 Pflichtpatches; die folgenden 3.3-Messungen bleiben als Vergleichsbasis erhalten.
+Die aktuelle stabile Produktivreferenz ist [Custom 3.4.1 · 086](#086--pixel-sampler) mit 33 Pflichtpatches. Die [Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert Freigabe, Buildidentitäten und unveränderte 30 Pflichtpatches; die folgenden 3.3-Messungen bleiben als Vergleichsbasis erhalten.
 
 Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 180 Hz, zwei weitere Zweige über DP-HDMI und der TV über AVR, je 60 Hz. Die letzten bestätigten Namen sind LG ULTRAGEAR, LG ULTRAFINE, HDMI MATRIX und DENON-AVR.
 
@@ -140,3 +140,17 @@ Mit explizitem scale_vt=1280:720 kamen auch das rohe AVC-IDR, sein MP4-Gegenstü
 Bei 720p-Encoding mit Hardwarepflicht erreichten hwupload und scale_vt oder zwei gegenläufige transpose_vt-Filter jeweils die Eigenschaftsabfrage. AVC und HEVC brachen dort mit −12908 und Exit 187 ab. Die frühere Initialisierung allein genügt somit nicht.
 
 Native Gegenprobe in vier frischen Prozessen nach VTPixelTransferSessionCreate, je Codec bei 720p und UHD. Anbieter-ID vor und während der Sitzung identisch, Create 0, Hardwarewert 1. VTSessionCopySupportedPropertyDictionary lieferte Status 0 und laut CFEqual das vollständige identische Dictionary der vorab ausgeführten Anbieterabfrage, einschließlich AverageBitRate (AVC 65, HEVC 64 Schlüssel). Die separate Anbieterabfrage bei belegter Sitzung scheiterte viermal mit −12908. FFmpeg 9.0.2 ruft diese Funktion nach Create ohne wählbare Alternative auf und gibt bei Fehler AVERROR_EXTERNAL zurück. Die Sitzungsabfrage ist für diese Fälle bestätigt. Eine sichere zweite Hardwareinstanz ist weiterhin unbelegt. Kein neuer Treiberpatch.
+
+## 086 · Pixel-Sampler
+
+31.12.2026, RTX 5080, Tahoe 25G450. NM-PIXEL-SAMPLER-VARYLINK (016f1d7e) vererbt die Reflexion der Vertex- und Fragmentfunktionen an die Sampler-Varianten. So kann der Linker die Eingänge auch bei einer Teilmenge der Ausgaben nach Namen zuordnen.
+
+**Übernommene Messungen aus Claudes Übergabebericht** · OpenGL in 288 frischen Prozessen von 40 auf 0 Fehler, im selben Prozess beide Fassungen fehlerfrei. Metal von 6 auf 0 Fehler in 16 Fällen. Original-App mit Testbuild bei Vorschau und Syphon je 115 korrekte, 0 falsche, 7 zu dunkle Bilder. Externer Empfänger 16/16 mit Inhalt. 15 Minuten ohne Absturz, Speicherwachstum bei beiden Fassungen. 30 bisherige Pflichtregressionen bestanden. Die breitere Suite hatte zwei bekannte Fehler mit beiden Ständen (test_fcwarm.py und test_notebook_power_wiring.py).
+
+**Installation** · Seit Buildbasis d987d81e bis 6372a81e nur Dokumentation geändert. Signierten Testbuild direkt übernommen, SHA-256 47f738830d681355abbbd88b541b9f24e7e067c2fc461adf229f2f14b6f720c9. Nur Contents/MacOS/NVMTLDriver weicht von 084 ab. Atomarer Bundle-Tausch, 28 Dateien und Signatur geprüft. Keine Änderung an Kexts, AuxKC, EFI oder App. NMTrust aktiv, weder alter noch neuer Plugin-CDHash in der installierten 16er-Liste. Keine Erweiterung der Vertrauensrechte. Rückweg über das geprüfte vollständige Bundle 084. Laufende Verbraucher neu starten.
+
+**Lokale Nachprüfung** · Portprüfung 33/33, neuer Regressionstest, Portregeln und Boost-Apps bestanden. Die Sandbox lieferte beim Metal-Start keine Bibliothek. Außerhalb der Sandbox ohne Umleitung Metal 16/16 und OpenGL-Fall 140 (RECT, REPLACE) mit maxdiff=0 bestanden. Keine erneute Video-, WindowServer-, Sandbox/XPC-, Neustart- oder Wake-Abnahme.
+
+### Offen · glGetTexImage auf importierter IOSurface
+
+Claude beobachtete auch mit 086 nur etwa eine Zeile beim direkten Auslesen. ProjectMilkSyphon war davon im Test nicht betroffen. Separat mit einem mehrzeiligen Prüfmuster reproduzieren, Pack-Zustand und Zeilenabstand erfassen und alle Zeilen mit Metal-Blit und OpenGL-Zeichnen vergleichen. Abschluss erst bei vollständiger, pixelgenauer Rückgabe. Ursache offen.

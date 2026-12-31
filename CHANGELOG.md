@@ -1,5 +1,9 @@
 # Changelog
 
+## RTX 5080 Custom 3.4.1 · 086 · 2026-12-31
+
+Pixel-coordinate samplers now retain reflection when linking shader variants. This fixes incorrect rectangle texture copies in OpenGL and Metal. [Validation and separate IOSurface readback issue](custom/regression.md#086--pixel-sampler).
+
 ## 3.4.1
 
 ### Fixed
