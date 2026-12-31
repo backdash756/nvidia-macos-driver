@@ -124,3 +124,19 @@ Die fertigen Testdateien wurden vollständig dekodiert und auf Bildinhalt und Ze
 **Registrierung.** Der Konstruktor in NVMTLDevice.m ist auf Decoderdienste begrenzt. Die Encoderregistrierung erfolgt bei Geräteinitialisierung. Beim beobachteten kalten AVC-Aufruf war das Plugin vor dem Fehler nicht geladen. Der HEVC-Lauf zeigte NVRM-Ausgaben, die keine erfolgreiche Codec-Registrierung belegen. Eine vorgezogene Encoderliste im privaten Client genügte zur Initialisierung. Dieser Befund belegt keine allgemeine Lösung innerhalb des Plugins.
 
 **Zweite Instanz.** Mit und ohne InstanceLimit 1 lieferte die separate Anbieterabfrage vor und nach Sitzungsbelegung 65 AVC- bzw. 64 HEVC-Schlüssel, während der Sitzung −12908. Der private Client nutzt bei Hardwarepflicht und bestätigter Anbieter-ID com.nvmtl.videoencoder.avc.nvenc bzw. com.nvmtl.videoencoder.hevc.nvenc direkt VTSessionCopySupportedPropertyDictionary und prüft AverageBitRate. Beide Codecs lieferten bei avcodec_open2 zuerst 0, parallel −542398533 (VT −12908), danach 5/5 Pakete aus der ersten Sitzung und nach Freigabe erneut 0 und 5/5. Die Sperre bleibt aktiv. Für HEVC-Decode fordert der Client Hardware explizit an. Die Standardinstallation bleibt unverändert. Eine vollständige Standardanbindung ist offen.
+
+### Nachprüfung zu 084 · Standard-FFmpeg 9.0.2 auf 25G450
+
+Der AVC-Referenzstream scheiterte ohne Vorfilter mit Exit 178. Mit dem eingebauten Filter scale_vt in Standardgröße lieferte derselbe Aufruf 300/300 Bilder mit Exit 0. Der Filter erzeugt beim Initialisieren eine VTPixelTransferSession. Der Test benötigt weder CoreImage noch eine Sonderumgebung.
+
+```bash
+ffmpeg -nostdin -loglevel verbose -xerror -hwaccel videotoolbox \
+  -hwaccel_output_format videotoolbox_vld -i refs.mp4 \
+  -vf scale_vt,hwdownload,format=nv12 -f framemd5 refs.md5
+```
+
+Mit explizitem scale_vt=1280:720 kamen auch das rohe AVC-IDR, sein MP4-Gegenstück, 300 AVC-Referenzbilder und fünf HEVC-Bilder fehlerfrei an. Sämtliche NV12-Bildprüfsummen stimmen mit dem strikten Client aus 084 überein. FFmpeg fordert für AVC Hardware an. Bei HEVC erlaubt der Standardcode Software, daher bleibt der Hardwarebeleg auf den strikten Client begrenzt.
+
+Bei 720p-Encoding mit Hardwarepflicht erreichten hwupload und scale_vt oder zwei gegenläufige transpose_vt-Filter jeweils die Eigenschaftsabfrage. AVC und HEVC brachen dort mit −12908 und Exit 187 ab. Die frühere Initialisierung allein genügt somit nicht.
+
+Native Gegenprobe in vier frischen Prozessen nach VTPixelTransferSessionCreate, je Codec bei 720p und UHD. Anbieter-ID vor und während der Sitzung identisch, Create 0, Hardwarewert 1. VTSessionCopySupportedPropertyDictionary lieferte Status 0 und laut CFEqual das vollständige identische Dictionary der vorab ausgeführten Anbieterabfrage, einschließlich AverageBitRate (AVC 65, HEVC 64 Schlüssel). Die separate Anbieterabfrage bei belegter Sitzung scheiterte viermal mit −12908. FFmpeg 9.0.2 ruft diese Funktion nach Create ohne wählbare Alternative auf und gibt bei Fehler AVERROR_EXTERNAL zurück. Die Sitzungsabfrage ist für diese Fälle bestätigt. Eine sichere zweite Hardwareinstanz ist weiterhin unbelegt. Kein neuer Treiberpatch.
