@@ -8,14 +8,16 @@
 #include "channel.h"
 #include "av1parse.h"
 
-enum { AV1_SURFACES = 16 };       // 8 reference slots, the frame, its film-grain output, grain twins, frames held
+// 8 reference slots, the frame, its film-grain output, frames held; and with film grain up to 8 twins: those past the first 16 get
+// their memory when one is first needed
+enum { AV1_SURFACES = 24, AV1_SURFACES_AT_OPEN = 16 };
 
 typedef struct {
     Rm *rm; Chan chan;
     unsigned maxW, maxH;            // allocation size (pixels, multiple of 128)
     int bit_depth, bps;
     bool blackwell; int gobY, gobC;   // NVDEC 0xcfb0: needs `lines` (nvdec_class.h); how the planes' bytes lie
-    size_t pitch;                   // bytes
+    size_t pitch, luma_size, chroma_size;   // bytes
     RmMem setup, bs, cdf_def, cdf_out, tileinfo, tilestream, filter, intra, gm, fg, lines, status, sem;
     RmMem cdf[8];                   // the CDF tables saved with each reference slot (what the engine wrote)
     RmMem tmv[AV1_SURFACES], seg[AV1_SURFACES];   // per surface: temporal MVs and segment IDs it wrote

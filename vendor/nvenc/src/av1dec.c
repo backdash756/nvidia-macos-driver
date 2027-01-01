@@ -54,12 +54,13 @@ int av1dec_open(Av1Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
         { &d->setup, 0x2000 }, { &d->bs, bsCap }, { &d->cdf_def, d->cdf_size + 4096 }, { &d->cdf_out, d->cdf_size + 4096 },
         { &d->tileinfo, AV1_TILEINFO_BUF_SIZE }, { &d->tilestream, AV1_TILESTREAMINFO_BUF_SIZE }, { &d->filter, flt },
         { &d->intra, AV1_INTRA_TOP_BUF_SIZE * (size_t)d->bps }, { &d->gm, AV1_GLOBAL_MOTION_BUF_SIZE }, { &d->fg, AV1_FGS_BUF_SIZE },
-        { &d->lines, d->blackwell ? NVDEC_BLACKWELL_LINE_BUF_SIZE(W) : 0x1000 }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
+        { &d->lines, d->blackwell ? NVDEC_BLACKWELL_AV1_LINE_BUF_SIZE(W) : 0x1000 }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
     for (size_t i = 0; i < sizeof b / sizeof b[0]; i++) if (alloc(rm, b[i].m, b[i].size)) { fprintf(stderr, "av1dec: alloc failed\n"); return -1; }
     for (int i = 0; i < 8; i++) if (alloc(rm, &d->cdf[i], d->cdf_size + 4096)) return -1;
     if (alloc(rm, &d->zseg, AV1_SEGMENT_ID_BUF_SIZE(W, H))) return -1;
     const size_t luma = nvenc_in_plane_size(d->pitch, d->maxH) + 65536, chroma = nvenc_in_plane_size(d->pitch, d->maxH / 2) + 65536;
-    for (int i = 0; i < AV1_SURFACES; i++)
+    d->luma_size = luma; d->chroma_size = chroma;
+    for (int i = 0; i < AV1_SURFACES_AT_OPEN; i++)
         if (alloc(rm, &d->luma[i], luma) || alloc(rm, &d->chroma[i], chroma) ||
             alloc(rm, &d->tmv[i], AV1_TEMPORAL_MV_BUF_SIZE(W, H)) || alloc(rm, &d->seg[i], AV1_SEGMENT_ID_BUF_SIZE(W, H))) {
             fprintf(stderr, "av1dec: surface alloc failed\n"); return -1;
@@ -77,6 +78,14 @@ void av1dec_close(Av1Dec *d)
     rm_mem_free(d->rm, &d->zseg);
     for (int i = 0; i < AV1_SURFACES; i++) { rm_mem_free(d->rm, &d->luma[i]); rm_mem_free(d->rm, &d->chroma[i]); rm_mem_free(d->rm, &d->tmv[i]); rm_mem_free(d->rm, &d->seg[i]); }
     for (int q = 0; q < 4; q++) free(d->cdf_tab[q]);
+}
+
+// the surfaces past AV1_SURFACES_AT_OPEN
+static int surface_memory(Av1Dec *d, int i)
+{
+    if (d->luma[i].cpu) return 0;
+    return alloc(d->rm, &d->luma[i], d->luma_size) || alloc(d->rm, &d->chroma[i], d->chroma_size) ||
+           alloc(d->rm, &d->tmv[i], AV1_TEMPORAL_MV_BUF_SIZE(d->maxW, d->maxH)) || alloc(d->rm, &d->seg[i], AV1_SEGMENT_ID_BUF_SIZE(d->maxW, d->maxH)) ? -1 : 0;
 }
 
 void av1dec_release(Av1Dec *d, int surf) { if (surf >= 0 && surf < AV1_SURFACES) d->busy[surf] = false; }
@@ -303,7 +312,7 @@ static int decode_frame(Av1Dec *d)
         for (int k = 0; k < AV1_SURFACES; k++) if (d->twin[k] == i) used = true;
         if (!used) surf = i;
     }
-    if (surf < 0) { fprintf(stderr, "av1dec: no free surface\n"); return -1; }
+    if (surf < 0 || surface_memory(d, surf)) { fprintf(stderr, "av1dec: no free surface\n"); return -1; }
 
     // CDF tables to read: the defaults for this quantizer, or those saved with the primary reference frame
     const bool fresh = f->primary_ref_frame == AV1_PRIMARY_REF_NONE;
@@ -323,7 +332,11 @@ static int decode_frame(Av1Dec *d)
         memcpy(&ti[k].tile_start_b0, &s0, 4); memcpy(&ti[k].tile_end_b0, &e0, 4);
     }
 
-    nvdec_av1_pic_s *ps = d->setup.cpu; memset(ps, 0, sizeof *ps);
+    nvdec_av1_pic_s *ps = d->setup.cpu; memset(ps, 0, sizeof *ps + 256);
+    if (d->blackwell) {
+        ps->reserved_stat = NVDEC_BLACKWELL_AV1_REF_DEPTH(s->bit_depth);
+        ((unsigned *)(ps + 1))[NVDEC_BLACKWELL_AV1_INTER_LINES_WORD] = (unsigned)(NVDEC_BLACKWELL_AV1_INTER_LINES(d->maxW) >> 8);
+    }
     ps->stream_len = (unsigned)d->bsN;
     ps->use_128x128_superblock = (unsigned)s->use_128x128_superblock; ps->bit_depth = (unsigned)s->bit_depth;
     ps->chroma_format = s->mono_chrome ? 0 : s->subsampling_x && s->subsampling_y ? 1 : s->subsampling_x ? 2 : 3;   // 0 = monochrome (mesa-nova)
@@ -347,7 +360,7 @@ static int decode_frame(Av1Dec *d)
             for (int k = 0; k < 8; k++) if (d->ref[k] == i) used = true;
             if (!used) disp = i;
         }
-        if (disp < 0) { fprintf(stderr, "av1dec: no free surface for the film grain output\n"); return -1; }
+        if (disp < 0 || surface_memory(d, disp)) { fprintf(stderr, "av1dec: no free surface for the film grain output\n"); return -1; }
         film_grain_setup(&f->fg, s->bit_depth, &ps->fgs_cfg, d->fg.cpu); ps->enable_fgs = 1;
     }
     ps->frame_type = (unsigned)f->frame_type; ps->disable_cdf_update = (unsigned)f->disable_cdf_update;
@@ -428,6 +441,10 @@ static int decode_frame(Av1Dec *d)
         rf->info.frame_buffer_idx = (unsigned)(rs >= 0 ? rs : surf);
         rf->sf.x_scale_fp = (short)((((int)rw << 14) + f->frame_width / 2) / f->frame_width);
         rf->sf.y_scale_fp = (short)((((int)rh << 14) + f->frame_height / 2) / f->frame_height);
+        if (d->blackwell && (rw != (unsigned)f->upscaled_width || rh != (unsigned)f->frame_height)) {
+            // measured: predicted from the unscaled reference, without an error (superres, whose references are as wide as its output, is right)
+            fprintf(stderr, "av1dec: reference of another size (%ux%u for %dx%d): not on this GPU\n", rw, rh, f->upscaled_width, f->frame_height); return -1;
+        }
         rf->sign_bias = (unsigned char)f->ref_frame_sign_bias[i + 1];
         rf->wmtype = (unsigned char)f->gm_type[i + 1];
     }
@@ -512,6 +529,9 @@ static int decode_frame(Av1Dec *d)
         }
     }
     Chan *c = &d->chan;
+    bool again = false;
+    const unsigned picture = d->picture_index++;   // frames decoded so far (mesa-nova)
+submit:
     chan_rewind(c);
     #define BUF(m, a) chan_mthd(c, 0, (m), 1, hi(a))
     // clc9b0.h names no AV1 application ID: it is AVD (0x12), which arrived with the AV1 methods in Ampere's clc7b0.h
@@ -521,7 +541,7 @@ static int decode_frame(Av1Dec *d)
               DRF_NUM(C9B0, _SET_CONTROL_PARAMS, _MBTIMER_ON, 1));
     BUF(NVC9B0_SET_DRV_PIC_SETUP_OFFSET, d->setup.gpu);
     BUF(NVC9B0_SET_IN_BUF_BASE_OFFSET, d->bs.gpu);
-    chan_mthd(c, 0, NVC9B0_SET_PICTURE_INDEX, 1, d->picture_index++);   // frames decoded so far (mesa-nova)
+    chan_mthd(c, 0, NVC9B0_SET_PICTURE_INDEX, 1, picture);
     BUF(NVC9B0_SET_NVDEC_STATUS_OFFSET, d->status.gpu);
     BUF(NVC9B0_SET_TILE_SIZE_BUF_OFFSET, d->tileinfo.gpu);
     BUF(NVC9B0_SET_FILTER_BUFFER_OFFSET, d->filter.gpu);
@@ -559,7 +579,16 @@ static int decode_frame(Av1Dec *d)
     while (sv[0] != val && now_ms() - t0 < 1000) { }
     d->engine_ms = now_ms() - t0;
     if (sv[0] != val) { fprintf(stderr, "av1dec: no completion (error notifier 0x%x)\n", chan_error(c)); return -1; }
+    chan_done(c);   // Blackwell never writes GPGet back: without this the push buffer is full after a few hundred pictures
     const nvdec_status_s *st = d->status.cpu;
+    // measured on an RTX 5080: a session's first picture, decoded while another process opens one, can end with status 0x10
+    // although the stream is sound (about 1 in 20, in spells; no channel error). Nothing it reads has changed, so it is
+    // submitted once more; a second error stands.
+    if (d->blackwell && !again && (st->error_status)) {
+        fprintf(stderr, "av1dec: status 0x%x, picture %u submitted again\n", st->error_status, picture);
+        again = true; memset(d->cdf_out.cpu, 0, d->cdf_size);
+        goto submit;
+    }
     d->err_status = st->error_status; d->ok_blocks = st->mbs_correctly_decoded;
     if (d->verbose)
         printf("  av1dec: surf %2d type %d%s %dx%d q %d tiles %d -> status 0x%x, ok %u, err %u, %.2f ms\n", surf, f->frame_type,

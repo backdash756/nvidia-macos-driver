@@ -261,6 +261,10 @@ int vp9dec_frame(Vp9Dec *d, const uint8_t *buf, size_t n)
         r[0] = (unsigned short)(rs[i] == surf ? f->width : (int)d->w[rs[i]]); r[1] = (unsigned short)(rs[i] == surf ? f->height : (int)d->h[rs[i]]);
         r[2] = r[3] = (unsigned short)(d->pitch / (size_t)d->bps);   // strides in samples (T10.03: 10-bit rows landed 2x apart)
     }
+    // AV1's engine path predicts from the unscaled reference there, without an error; for VP9 it is not measured
+    if (d->blackwell) for (int i = 0; i < 3; i++) if (rw[i][0] != f->width || rw[i][1] != f->height) {
+        fprintf(stderr, "vp9dec: reference of another size (%dx%d for %dx%d): not on this GPU\n", rw[i][0], rw[i][1], f->width, f->height); return -1;
+    }
     ps->width = (unsigned short)f->width; ps->height = (unsigned short)f->height;
     ps->framestride[0] = ps->framestride[1] = (unsigned short)(d->pitch / (size_t)d->bps);
     ps->keyFrame = f->frame_type == VP9_KEY_FRAME;
@@ -330,6 +334,7 @@ int vp9dec_frame(Vp9Dec *d, const uint8_t *buf, size_t n)
     while (sv[0] != val && now_ms() - t0 < 1000) { }
     d->engine_ms = now_ms() - t0;
     if (sv[0] != val) { fprintf(stderr, "vp9dec: no completion (error notifier 0x%x)\n", chan_error(c)); return -1; }
+    chan_done(c);   // Blackwell never writes GPGet back: without this the push buffer is full after a few hundred pictures
     const nvdec_status_s *st = d->status.cpu;
     d->err_status = st->error_status; d->ok_blocks = st->mbs_correctly_decoded;
     if (d->verbose)

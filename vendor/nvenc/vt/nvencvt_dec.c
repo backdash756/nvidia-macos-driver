@@ -988,7 +988,7 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     // (open-gpu-kernel-modules, Mesa NIL) and the H.264 picture setup is nvdec_drv.h's, but no public header lists the
     // methods of class 0xcfb0, and the other codecs' decoders here untile every plane as Turing's.
     // NVENCVT_BLACKWELL_VP9DEC=1 lets Blackwell register the VP9 decoder too (8 and 10 bits, measured on an RTX 5080: nvdec_class.h),
-    // in the plugin's own registration (avcOnly) as well. NVENCVT_BLACKWELL_AV1DEC=1 adds AV1, which fails on most streams.
+    // in the plugin's own registration (avcOnly) as well. NVENCVT_BLACKWELL_AV1DEC=1 adds AV1 (8 and 10 bits, measured likewise).
     const bool blackwellAv1 = nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC"));
     const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));
     const bool h264Only = gNvencvtGpu == 4 || avcOnly;   // the other codecs stay out: they untile every plane as Turing's

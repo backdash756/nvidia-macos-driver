@@ -10,8 +10,10 @@
 // VP9, 8 bits: 720p to 2160p, tiles, hidden frames, error resilient: every picture as libvpx's.
 // VP9, 10 bits: the same, once the picture setup names the depth of the references (NVDEC_BLACKWELL_VP9_REF_DEPTH below).
 // VP9, 12 bits: not measured (VideoToolbox's clients here cannot ask for it), refused.
-// AV1: key frames are right and so are pictures up to about three 128x128 superblocks wide; wider ones with references mostly
-// end in error status 5 (not always the same ones), cause unknown. Not for use.
+// AV1, 8 and 10 bits: 352x288 to 2160p, tiles, hidden frames, film grain: every picture as dav1d's, once the picture setup names
+// the depth of the references and the second area of the line buffer (NVDEC_BLACKWELL_AV1_* below). Without the second, pictures
+// with references wider than about 352 ended in error status 5 or 0xd, not always the same ones.
+// Both: pictures whose references have another size (a resolution change without a key frame) are refused.
 #pragma once
 // Blackwell only, in no public header (clc9b0.h ends at 0x4d8). The engine wrote 8 bytes per pixel of picture width into it.
 #define NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET 0x000004dcu
@@ -22,6 +24,14 @@
 // others change nothing.
 #define NVDEC_BLACKWELL_VP9_REF_DEPTH_BYTE 2
 #define NVDEC_BLACKWELL_VP9_REF_DEPTH(depth) ((unsigned char)(((depth) - 8) << 2))
+// The same field in nvdec_av1_pic_s: bits 21 to 24 of its last word, in reserved_stat (bits 15 to 31). And the setup is longer than
+// the public structure: the third word after it is where, in the line buffer and in units of 256 bytes, the engine keeps 8 bytes
+// per pixel of picture width while it decodes pictures with references. At 0 that is on top of the area every picture uses (2 bytes
+// per pixel). Found by pointing the words there at free memory.
+#define NVDEC_BLACKWELL_AV1_REF_DEPTH(depth) ((unsigned)((depth) - 8) << 6)
+#define NVDEC_BLACKWELL_AV1_INTER_LINES_WORD 2
+#define NVDEC_BLACKWELL_AV1_INTER_LINES(w) NVDEC_BLACKWELL_LINE_BUF_SIZE(w)
+#define NVDEC_BLACKWELL_AV1_LINE_BUF_SIZE(w) (2 * NVDEC_BLACKWELL_LINE_BUF_SIZE(w))
 #define NVDEC_CLASS_GA10X 0xc7b0u
 #define NVDEC_CLASS_ADA 0xc9b0u
 #define NVDEC_CLASS_BLACKWELL 0xcfb0u
