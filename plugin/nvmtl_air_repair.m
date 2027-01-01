@@ -464,6 +464,177 @@ static NSString *nvmtl_air_split_memmove(NSString *ll) {
     return t;
 }
 
+/* ---- SIMD-group and quad-group functions the translator has no lowering for ----
+ * Defined from those it has (simd_shuffle, quad_shuffle, the ballots). Only active threads take part, as Metal says: a
+ * reduction walks the lanes of the group and leaves out those the mask does not name. */
+static void nar_need(NSMutableString *out, NSMutableSet *have, NSString *module, NSString *t, NSString *name, NSString *args) {
+    if ([have containsObject:name]) return;
+    [have addObject:name];
+    if (![module containsString:[NSString stringWithFormat:@"@%@(", name]]) [out appendFormat:@"\ndeclare %@ @%@(%@)\n", t, name, args];
+}
+static NSString *nar_splat(NSString *t, NSString *elem, int lanes, NSString *c) {
+    (void)t; if (!lanes) return c;
+    NSMutableArray *a = [NSMutableArray new]; for (int i = 0; i < lanes; i++) [a addObject:[NSString stringWithFormat:@"%@ %@", elem, c]];
+    return [NSString stringWithFormat:@"<%@>", [a componentsJoinedByString:@", "]];
+}
+/* i32 @nvmtl.quad_rank() / @nvmtl.simd_rank(): how many active threads of the group come before this one. */
+static void nar_need_rank(NSMutableString *out, NSMutableSet *have, NSString *module, BOOL quad) {
+    NSString *name = quad ? @"nvmtl.quad_rank" : @"nvmtl.simd_rank"; if ([have containsObject:name]) return;
+    [have addObject:name];
+    nar_need(out, have, module, @"i32", @"air.simd_prefix_exclusive_sum.u.i32", @"i32");
+    if (!quad) { [out appendString:@"\ndefine internal i32 @nvmtl.simd_rank() {\n  %r = tail call i32 @air.simd_prefix_exclusive_sum.u.i32(i32 1)\n  ret i32 %r\n}\n"]; return; }
+    nar_need(out, have, module, @"i16", @"air.quad_active_threads_mask", @""); nar_need(out, have, module, @"i32", @"air.quad_shuffle.u.i32", @"i32, i16");
+    [out appendString:@"\ndefine internal i16 @nvmtl.quad_first() {\n  %m = tail call i16 @air.quad_active_threads_mask()\n  %b0 = and i16 %m, 1\n  %b1 = and i16 %m, 2\n  %b2 = and i16 %m, 4\n"
+        "  %c0 = icmp ne i16 %b0, 0\n  %c1 = icmp ne i16 %b1, 0\n  %c2 = icmp ne i16 %b2, 0\n  %s2 = select i1 %c2, i16 2, i16 3\n  %s1 = select i1 %c1, i16 1, i16 %s2\n  %r = select i1 %c0, i16 0, i16 %s1\n  ret i16 %r\n}\n"
+        "\ndefine internal i32 @nvmtl.quad_rank() {\n  %n = tail call i32 @air.simd_prefix_exclusive_sum.u.i32(i32 1)\n  %f = tail call i16 @nvmtl.quad_first()\n"
+        "  %b = tail call i32 @air.quad_shuffle.u.i32(i32 %n, i16 %f)\n  %r = sub i32 %n, %b\n  ret i32 %r\n}\n"];
+}
+/* The body of one function named `op` for values of type `vt`, or nil when this file has no definition. `sfx` ends AIR's own names for the type. */
+static NSString *nar_group_body(NSMutableString *out, NSMutableSet *have, NSString *module, BOOL quad, NSString *op, NSString *vt, NSString *elem, int lanes, NSString *sfx) {
+    NSString *g = quad ? @"quad" : @"simd", *shuffle = [NSString stringWithFormat:@"air.%@_shuffle%@", g, sfx]; const BOOL f = nar_int_bits(elem) == 0, u = [sfx hasPrefix:@".u"];
+    NSMutableString *b = [NSMutableString new];
+    if ([op isEqual:@"shuffle_rotate_up"]) {
+        NSString *down = [NSString stringWithFormat:@"air.%@_shuffle_rotate_down%@", g, sfx]; nar_need(out, have, module, vt, down, [vt stringByAppendingString:@", i16"]);
+        [b appendFormat:@"  %%n = sub i16 0, %%b\n  %%d = and i16 %%n, %d\n  %%r = tail call %@ @%@(%@ %%a, i16 %%d)\n", quad ? 3 : 31, vt, down, vt]; return b;
+    }
+    if (quad && [op hasPrefix:@"shuffle_and_fill_"]) {   /* the quad is the cluster of a fill whose vector size divides it */
+        NSString *simd = [NSString stringWithFormat:@"air.simd_%@%@", op, sfx]; nar_need(out, have, module, vt, simd, [NSString stringWithFormat:@"%@, %@, i16, i16", vt, vt]);
+        [b appendFormat:@"  %%r = tail call %@ @%@(%@ %%a, %@ %%b, i16 %%c, i16 %%d)\n", vt, simd, vt, vt]; return b;
+    }
+    if (quad && [op isEqual:@"broadcast_first"]) {
+        nar_need_rank(out, have, module, YES); nar_need(out, have, module, vt, shuffle, [vt stringByAppendingString:@", i16"]);
+        [b appendFormat:@"  %%l = tail call i16 @nvmtl.quad_first()\n  %%r = tail call %@ @%@(%@ %%a, i16 %%l)\n", vt, shuffle, vt]; return b;
+    }
+    NSString *what = op; int scan = 0;   /* 0 the whole group, 1 up to and with this thread, 2 before it */
+    if ([op hasPrefix:@"prefix_inclusive_"]) { scan = 1; what = [op substringFromIndex:17]; }
+    if ([op hasPrefix:@"prefix_exclusive_"]) { scan = 2; what = [op substringFromIndex:17]; }
+    if (scan && ![what isEqual:@"sum"] && ![what isEqual:@"product"]) return nil;
+    NSString *step = nil, *none = nil;
+    if ([what isEqual:@"sum"]) { step = f ? @"fadd" : @"add"; none = f ? @"-0.0" : @"0"; }
+    else if ([what isEqual:@"product"]) { step = f ? @"fmul" : @"mul"; none = f ? @"1.0" : @"1"; }
+    else if (!scan && !f && [what isEqual:@"and"]) { step = what; none = @"-1"; }
+    else if (!scan && !f && ([what isEqual:@"or"] || [what isEqual:@"xor"])) { step = what; none = @"0"; }
+    else if (!scan && f && ([what isEqual:@"min"] || [what isEqual:@"max"])) none = [elem isEqual:@"half"] ? ([what isEqual:@"min"] ? @"0xH7C00" : @"0xHFC00") : ([what isEqual:@"min"] ? @"0x7FF0000000000000" : @"0xFFF0000000000000");
+    else return nil;
+    (void)u;
+    NSString *call = nil;
+    if (!step) { call = [NSString stringWithFormat:@"air.f%@%@", what, sfx]; nar_need(out, have, module, vt, call, [NSString stringWithFormat:@"%@, %@", vt, vt]); }
+    if (!quad && [what isEqual:@"sum"]) return nil;   /* the translator has these */
+    nar_need(out, have, module, vt, shuffle, [vt stringByAppendingString:@", i16"]);
+    if (scan) nar_need_rank(out, have, module, quad);
+    if (quad) { nar_need(out, have, module, @"i16", @"air.quad_active_threads_mask", @""); [b appendString:@"  %q = tail call i16 @air.quad_active_threads_mask()\n  %m = zext i16 %q to i32\n"]; }
+    else { nar_need(out, have, module, @"i64", @"air.simd_ballot.i64", @"i1"); [b appendString:@"  %q = tail call i64 @air.simd_ballot.i64(i1 true)\n  %m = trunc i64 %q to i32\n"]; }
+    if (scan) [b appendFormat:@"  %%k = tail call i32 @nvmtl.%@_rank()\n", g];
+    NSString *acc = nar_splat(vt, elem, lanes, none), *before = @"0"; const int n = quad ? 4 : 32;
+    for (int l = 0; l < n; l++) {
+        [b appendFormat:@"  %%t%d = and i32 %%m, %d\n  %%a%d = icmp ne i32 %%t%d, 0\n", l, (int)(1u << l), l, l];
+        NSString *in = [NSString stringWithFormat:@"%%a%d", l];
+        if (scan) {
+            [b appendFormat:@"  %%w%d = icmp %@ i32 %@, %%k\n  %%i%d = and i1 %%a%d, %%w%d\n  %%z%d = zext i1 %%a%d to i32\n  %%n%d = add i32 %@, %%z%d\n", l, scan == 1 ? @"ule" : @"ult", before, l, l, l, l, l, l, before, l];
+            in = [NSString stringWithFormat:@"%%i%d", l]; before = [NSString stringWithFormat:@"%%n%d", l];
+        }
+        [b appendFormat:@"  %%v%d = tail call %@ @%@(%@ %%a, i16 %d)\n", l, vt, shuffle, vt, l];
+        if (step) [b appendFormat:@"  %%o%d = %@ %@ %@, %%v%d\n", l, step, vt, acc, l];
+        else [b appendFormat:@"  %%o%d = tail call %@ @%@(%@ %@, %@ %%v%d)\n", l, vt, call, vt, acc, vt, l];
+        NSString *r = l == n - 1 ? @"%r" : [NSString stringWithFormat:@"%%r%d", l];
+        [b appendFormat:@"  %@ = select i1 %@, %@ %%o%d, %@ %@\n", r, in, vt, l, vt, acc]; acc = r;
+    }
+    return b;
+}
+static NSString *nvmtl_air_define_group(NSString *ll) {
+    NSMutableString *made = [NSMutableString new]; NSMutableSet *have = [NSMutableSet new]; NSMutableDictionary *swap = [NSMutableDictionary new];
+    NSMutableArray *lines = [[ll componentsSeparatedByString:@"\n"] mutableCopy]; NSMutableIndexSet *gone = [NSMutableIndexSet new];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        if (![lines[i] hasPrefix:@"declare "]) continue;
+        NSString *name = nil, *vt = nil, *body = nil; NSArray *ps = nil;
+        NSArray *m = nar_match(@"^declare (<([234]) x (i8|i16|i32|i64|half|float)>|i8|i16|i32|i64|half|float) @(air\\.(quad|simd)_(product|and|or|xor|sum|min|max|broadcast_first|shuffle_rotate_up|shuffle_and_fill_up|shuffle_and_fill_down|prefix_inclusive_sum|prefix_exclusive_sum|prefix_inclusive_product|prefix_exclusive_product)((?:\\.[su])?\\.(?:v[234])?[if]\\d+))\\((.*?)\\)", lines[i]);
+        if (m) {
+            vt = m[1]; name = m[4]; NSString *op = m[6]; const BOOL quad = [m[5] isEqual:@"quad"], f = nar_int_bits([m[2] length] ? m[3] : vt) == 0;
+            if (!quad && ![op isEqual:@"product"] && ![op hasSuffix:@"_product"] && ![op isEqual:@"shuffle_rotate_up"]) continue;       /* the translator's own */
+            if (quad && ([op isEqual:@"sum"] || (!f && ([op isEqual:@"min"] || [op isEqual:@"max"])))) continue;
+            ps = [op isEqual:@"shuffle_rotate_up"] ? @[ vt, @"i16" ] : [op hasPrefix:@"shuffle_and_fill_"] ? @[ vt, vt, @"i16", @"i16" ] : @[ vt ];
+            if (![[[m[8] stringByReplacingOccurrencesOfString:@" zeroext" withString:@""] stringByReplacingOccurrencesOfString:@" signext" withString:@""] isEqual:[ps componentsJoinedByString:@", "]]) continue;
+            body = nar_group_body(made, have, ll, quad, op, vt, [m[2] length] ? m[3] : vt, [m[2] intValue], m[7]);
+        } else if (nar_match(@"^declare i64 @air\\.simd_active_threads_mask\\.i64\\(\\)", lines[i])) {
+            vt = @"i64"; name = @"air.simd_active_threads_mask.i64"; ps = @[]; nar_need(made, have, ll, vt, @"air.simd_ballot.i64", @"i1");
+            body = @"  %r = tail call i64 @air.simd_ballot.i64(i1 true)\n";
+        } else if ((m = nar_match(@"^declare <3 x (float|half)> @(air\\.unpack\\.unorm\\.rgb565\\.v3f(?:32|16))\\(i16(?: zeroext)?\\)", lines[i]))) {
+            vt = [NSString stringWithFormat:@"<3 x %@>", m[1]]; name = m[2]; ps = @[ @"i16" ]; nar_need(made, have, ll, @"float", @"air.convert.f.f32.u.i32", @"i32");
+            NSMutableString *b = [NSMutableString stringWithString:@"  %w = zext i16 %a to i32\n"]; NSString *from = @"undef"; static const int at[] = { 0, 5, 11 }, top[] = { 31, 63, 31 };
+            for (int k = 0; k < 3; k++) {
+                [b appendFormat:@"  %%s%d = lshr i32 %%w, %d\n  %%f%d = and i32 %%s%d, %d\n  %%x%d = tail call float @air.convert.f.f32.u.i32(i32 %%f%d)\n  %%q%d = fdiv float %%x%d, %d.0\n", k, at[k], k, k, top[k], k, k, k, k, top[k]];
+                if ([m[1] isEqual:@"half"]) [b appendFormat:@"  %%h%d = fptrunc float %%q%d to half\n", k, k];
+                NSString *to = k == 2 ? @"%r" : [NSString stringWithFormat:@"%%v%d", k];
+                [b appendFormat:@"  %@ = insertelement %@ %@, %@ %%%@%d, i64 %d\n", to, vt, from, m[1], [m[1] isEqual:@"half"] ? @"h" : @"q", k, k]; from = to;
+            }
+            body = b;
+        }
+        if (!body) continue;
+        NSMutableArray *sig = [NSMutableArray new]; static NSString *const N[] = { @"%a", @"%b", @"%c", @"%d" };
+        for (NSUInteger k = 0; k < ps.count; k++) [sig addObject:[NSString stringWithFormat:@"%@ %@", ps[k], N[k]]];
+        NSString *own = [@"nvmtl." stringByAppendingString:[name substringFromIndex:4]];
+        [made appendFormat:@"\ndefine internal %@ @%@(%@) {\n%@  ret %@ %%r\n}\n", vt, own, [sig componentsJoinedByString:@", "], body, vt];
+        swap[[NSString stringWithFormat:@"@%@(", name]] = [NSString stringWithFormat:@"@%@(", own]; [gone addIndex:i];
+    }
+    if (!swap.count) return nil;
+    [lines removeObjectsAtIndexes:gone];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSRange at = [lines[i] rangeOfString:@"@air."]; if (at.location == NSNotFound) continue;
+        NSRange open = [lines[i] rangeOfString:@"(" options:0 range:NSMakeRange(at.location, [lines[i] length] - at.location)]; if (open.location == NSNotFound) continue;
+        NSRange r = NSMakeRange(at.location, NSMaxRange(open) - at.location); NSString *to = swap[[lines[i] substringWithRange:r]];
+        if (to) lines[i] = [lines[i] stringByReplacingCharactersInRange:r withString:to];
+    }
+    return [[lines componentsJoinedByString:@"\n"] stringByAppendingString:made];
+}
+/* ---- atomics ----
+ * A 2D, 2D array or 3D texture atomic carries an offset after its coordinate, which the translator takes for the value. It is
+ * a constant zero (the language has no way to give one), so it is left out. An exchange or a compare-exchange of a float is
+ * the same operation on its bits. */
+static NSString *nvmtl_air_texture_atomics(NSString *ll) {
+    NSMutableArray *lines = [[ll componentsSeparatedByString:@"\n"] mutableCopy]; NSUInteger calls = 0;
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSArray *m = nar_match(@"^(.*@air\\.atomic_(?:fetch_\\w+|exchange|compare_exchange_weak)_explicit_texture_(2d|2d_array|3d)\\.[su]\\.v4i32\\()", lines[i]); if (!m) continue;
+        const NSUInteger open = [m[1] length] - 1, at = [m[2] isEqual:@"2d_array"] ? 3 : 2; NSUInteger end = 0;
+        NSMutableArray *a = [nar_arguments_at(lines[i], open, &end) mutableCopy]; NSString *t = [m[2] isEqual:@"3d"] ? @"<3 x i32>" : @"<2 x i32>";
+        if (a.count < at + 4 || ![a[1] hasPrefix:t] || ![a[at] hasPrefix:t]) return nil;
+        if (![lines[i] hasPrefix:@"declare "]) { if (![a[at] isEqual:[t stringByAppendingString:@" zeroinitializer"]]) return nil; calls++; }
+        [a removeObjectAtIndex:at];
+        lines[i] = [NSString stringWithFormat:@"%@%@%@", m[1], [a componentsJoinedByString:@", "], [lines[i] substringFromIndex:end]];
+    }
+    return calls ? [lines componentsJoinedByString:@"\n"] : nil;
+}
+static NSString *nvmtl_air_float_atomics(NSString *ll) {
+    NSMutableDictionary *declares = [NSMutableDictionary new];
+    NSString *t = nar_edit_functions(ll, ^BOOL(NSMutableArray *f) {
+        NSString *tag = nar_fresh_prefix(f, 0); NSMutableArray *slots = [NSMutableArray new]; NSUInteger n = 0, entry = 1;
+        if (f.count > 1 && nar_match(@"^[\\w.$-]+:", f[1])) entry = 2;
+        for (NSUInteger i = 1; i < f.count; i++) {
+            NSArray *m = nar_match(@"^(\\s*)(?:(%[\\w.$-]+) = )?(?:tail )?call (?:(?:fast|nnan|ninf|nsz|arcp|contract|afn|reassoc) )*(float|void) @(air\\.atomic\\.(?:global|local)\\.(xchg|cmpxchg\\.weak|load|store))\\.f32\\(", f[i]); if (!m) continue;
+            /* the operand that is a float (-1: a load has none) and how many there are */
+            NSString *op = m[5]; const BOOL cas = [op hasPrefix:@"cmpxchg"]; const NSInteger at = cas ? 2 : [op isEqual:@"load"] ? -1 : 1; const NSUInteger count = cas ? 7 : at < 0 ? 4 : 5;
+            NSUInteger end = 0; NSMutableArray *a = [nar_arguments_at(f[i], [m[0] length] - 1, &end) mutableCopy];
+            if (a.count != count || ![a[0] hasPrefix:@"ptr addrspace("] || (at >= 0 && ![a[at] hasPrefix:@"float "]) || (cas && ![a[1] hasPrefix:@"ptr "]) || [m[3] isEqual:@"void"] != [op isEqual:@"store"]) continue;
+            NSString *v = [NSString stringWithFormat:@"%@fa%lu", tag, (unsigned long)n++]; NSMutableString *o = [NSMutableString new];
+            if (at >= 0) { [o appendFormat:@"  %@n = bitcast %@ to i32\n", v, a[at]]; a[at] = [NSString stringWithFormat:@"i32 %@n", v]; }
+            NSString *expected = cas ? nar_last_word(a[1]) : nil;
+            if (cas) {
+                [slots addObject:[NSString stringWithFormat:@"  %@e = alloca i32, align 4", v]];
+                [o appendFormat:@"  %@x = load float, ptr %@, align 4\n  %@y = bitcast float %@x to i32\n  store i32 %@y, ptr %@e, align 4\n", v, expected, v, v, v, v]; a[1] = [NSString stringWithFormat:@"ptr %@e", v];
+            }
+            NSString *args = [a componentsJoinedByString:@", "], *space = nar_match(@"^ptr addrspace\\((\\d+)\\)", a[0])[1], *result = [m[3] isEqual:@"void"] ? @"void" : @"i32";
+            if ([result isEqual:@"void"]) [o appendFormat:@"  call void @%@.i32(%@)", m[4], args]; else [o appendFormat:@"  %@r = call i32 @%@.i32(%@)", v, m[4], args];
+            if (cas) [o appendFormat:@"\n  %@z = load i32, ptr %@e, align 4\n  %@w = bitcast i32 %@z to float\n  store float %@w, ptr %@, align 4", v, v, v, v, v, expected];
+            if ([m[2] length]) [o appendFormat:@"\n  %@ = bitcast i32 %@r to float", m[2], v];
+            f[i] = o;
+            declares[[NSString stringWithFormat:@"%@ @%@.i32(", result, m[4]]] = [NSString stringWithFormat:@"ptr addrspace(%@), %@", space, cas ? @"ptr, i32, i32, i32, i32, i1" : at < 0 ? @"i32, i32, i1" : @"i32, i32, i32, i1"];
+        }
+        if (slots.count) [f insertObjects:slots atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(entry, slots.count)]];
+        return n != 0;
+    });
+    for (NSString *d in declares) if (!nar_match([NSString stringWithFormat:@"(?m)^declare %@", [NSRegularExpression escapedPatternForString:d]], t)) t = [t stringByAppendingFormat:@"\ndeclare %@%@)\n", d, declares[d]];
+    return t;
+}
+
 NSString *nvmtl_air_pair_selects(NSString *ll) {
     if (ll.length > NVMTL_REPAIR_MAX_TEXT || ![ll containsString:@" = phi ptr addrspace(2) "]) return nil;
     return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_split_resource_phis(f, 0); });
@@ -475,6 +646,9 @@ NSString *nvmtl_air_repair(NSString *ll, NSString *why) {
     if ([why containsString:@"selected pointer load type mismatch"] || [why containsString:@"unknown SSA value"])   /* the second: a vector load through the same selection */
         return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_split_buffer_selects(f, ll); });
     if ([why containsString:@"reinterpret load bit width mismatch"]) return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_load_in_own_type(f); });
+    if (nar_match(@"air\\.(?:quad|simd)_(?:product|and|or|xor|min|max|broadcast_first|shuffle_rotate_up|shuffle_and_fill_|prefix_|active_threads_mask)|air\\.unpack\\.unorm\\.rgb565\\.", why)) return nvmtl_air_define_group(ll);
+    if ([why containsString:@"_explicit_texture_"]) return nvmtl_air_texture_atomics(ll);
+    if (nar_match(@"air\\.atomic\\.(?:global|local)\\.(?:xchg|cmpxchg\\.weak|load|store)\\.f32", why)) return nvmtl_air_float_atomics(ll);
     if ([why containsString:@"llvm.memmove."]) return nvmtl_air_split_memmove(ll);
     if (nar_match(@"(?:air\\.(?:fast_)?(?:rotate|clz|ctz|mul_hi|mad_hi|mad_sat|median3|extract_bits|insert_bits|nextafter|ldexp)\\.)|pi-scaled sine/cosine|owned OpBitReverse", why)) return nvmtl_air_define_missing(ll);
     if ([why containsString:@"owned ImageFetch violates its image"] && [ll containsString:@"_ms."]) {
@@ -493,6 +667,7 @@ int nvmtl_air_repair_knows(const char *why) {
     static const char *const known[] = { "sampler operand is a pointer whose exact sampler", "selected pointer load type mismatch", "unknown SSA value", "owned ImageFetch violates its image",
         "reinterpret load bit width mismatch",
         "llvm.memmove.", "pi-scaled sine/cosine", "owned OpBitReverse", "air.rotate.", "air.clz.", "air.ctz.", "air.mul_hi.", "air.mad_hi.", "air.mad_sat.",
+        "air.quad_", "air.simd_product.", "air.simd_prefix_", "air.simd_shuffle_rotate_up.", "air.simd_active_threads_mask", "air.unpack.unorm.rgb565.", "_explicit_texture_", "air.atomic.",
         "air.median3.", "air.extract_bits.", "air.insert_bits.", "air.nextafter.", "ldexp." };
     for (size_t i = 0; why && i < sizeof known / sizeof *known; i++) if (strstr(why, known[i])) return 1;
     return 0;

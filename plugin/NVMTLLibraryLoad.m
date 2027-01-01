@@ -159,9 +159,13 @@ static int nvmtl_translate_repairing(const char *ll, uint8_t **out, size_t *len,
         }
         if (!fixed) return rc;
         uint8_t *spv = NULL; size_t n = 0; char why[512] = { 0 };
-        if (run(fixed.UTF8String, &spv, &n, why, sizeof why) != 0) {
-            nvlog("air repair: the rewritten text was refused as well: %s", why); return rc;
+        int again = run(fixed.UTF8String, &spv, &n, why, sizeof why);
+        // a shader may need more than one rule: as long as the refusal is another one that a rule knows, go on from the rewritten text
+        for (int round = 0; again && rc && round < 4 && nvmtl_air_repair_knows(why); round++) {
+            NSString *more = nvmtl_air_repair(fixed, [[NSString alloc] initWithUTF8String:why]); if (!more) break;
+            fixed = more; why[0] = 0; again = run(fixed.UTF8String, &spv, &n, why, sizeof why);
         }
+        if (again) { nvlog("air repair: the rewritten text was refused as well: %s", why); return rc; }
         const NSUInteger after = nvmtl_spirv_texture_reads(spv, n);
         if (rc == 0) { if (after >= before) { xlate_free(spv, n); return rc; } xlate_free(*out, *len); }
         else if (cap) err[0] = 0;

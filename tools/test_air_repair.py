@@ -87,4 +87,29 @@ for fn in ("xlate", "xlate_sampler", "xlate_fc"):
     check(f"{fn} goes through the repair", re.search(r"\b%s = nvmtl_%s_repairing;" % (fn, fn), LOAD))
 check("the application's own text is translated first", re.search(r"nvmtl_translate_repairing\([^{]*\{\n    const int rc = run\(ll, out, len, err, cap\);", LOAD))
 check("shaders the pair rewrite may change have their own cache name in both places that build it", LOAD.count("nvmtl_spvcache_path(air, nvmtl_repair_cache_stage(ll, stage))") == 2 and "nvmtl_spvcache_path(air, stage)" not in LOAD)
+# SIMD-group, quad-group and atomic functions without a lowering
+def one(t, name, args, more=""):
+    a = ", ".join(f"{x} %p{i}" for i, x in enumerate(args)); return f"define {t} @f({a}) {{\n  %r = tail call {t} @{name}({a}){more}\n  ret {t} %r\n}}\ndeclare {t} @{name}({', '.join(args)})\n"
+for t, sfx in (("float", ".f32"), ("<4 x half>", ".v4f16"), ("i8", ".u.i8"), ("<3 x i32>", ".s.v3i32")):
+    for name, args, lanes in (("quad_product", 1, 4), ("simd_product", 1, 32), ("simd_prefix_inclusive_product", 1, 32), ("quad_prefix_exclusive_sum", 1, 4), ("quad_broadcast_first", 1, 1)):
+        rc, out = run("repair", one(t, f"air.{name}{sfx}", [t] * args), f"unrecognized AIR intrinsic family: air.{name}{sfx}")
+        reads = len(re.findall(rf"call {re.escape(t)} @air\.{name[:4]}_shuffle{re.escape(sfx)}\(", out))
+        check(f"{name}{sfx}: a definition that reads each lane once and asks which are active", rc == 0 and f"@air.{name}{sfx}(" not in out and reads == lanes and ("active_threads_mask()" in out or "simd_ballot.i64(i1 true)" in out), out[:300])
+rc, out = run("repair", one("i16", "air.quad_shuffle_rotate_up.u.i16", ["i16", "i16"]), "unrecognized AIR intrinsic family: air.quad_shuffle_rotate_up.u.i16")
+check("rotating up is rotating down by the rest of the group", rc == 0 and "and i16 %n, 3" in out and "@air.quad_shuffle_rotate_down.u.i16(i16 %a, i16 %d)" in out, out)
+check("a reduction the translator has is left alone", run("repair", one("i32", "air.simd_sum.u.i32", ["i32"]), "x air.simd_prefix_ y")[0] == 3)
+check("a declaration with other parameters is left alone", run("repair", one("i32", "air.quad_product.u.i32", ["i32", "i32"]), "air.quad_product.")[0] == 3)
+TA = "  %r = tail call <4 x i32> @air.atomic_fetch_add_explicit_texture_2d_array.u.v4i32(ptr addrspace(1) captures(none) %t, <2 x i32> %c, i32 1, <2 x i32> {o}, <4 x i32> %v, i32 0, i32 3) #2\n"
+TEX = "define void @f(ptr addrspace(1) %t, <2 x i32> %c, <4 x i32> %v) {{\n" + TA + "  ret void\n}}\ndeclare <4 x i32> @air.atomic_fetch_add_explicit_texture_2d_array.u.v4i32(ptr addrspace(1) captures(none), <2 x i32>, i32, <2 x i32>, <4 x i32>, i32, i32) local_unnamed_addr #1\n"
+WHY = "air.atomic_fetch_add_explicit_texture_2d_array.u.v4i32 value must be a four-lane i32 vector"
+rc, out = run("repair", TEX.format(o="zeroinitializer"), WHY)
+check("a texture atomic: the zero offset goes from the call and from the declaration", rc == 0 and "%c, i32 1, <4 x i32> %v, i32 0, i32 3) #2" in out and "<2 x i32>, i32, <4 x i32>, i32, i32) local_unnamed_addr" in out, out)
+check("a texture atomic with any other offset is left alone", run("repair", TEX.format(o="%c"), WHY)[0] == 3)
+FA = "define float @f(ptr addrspace(1) %p, float %x) {\nentry:\n  %e = alloca float, align 4\n  store float 0.0, ptr %e, align 4\n  %r = call fast float @air.atomic.global.cmpxchg.weak.f32(ptr addrspace(1) captures(none) %p, ptr nonnull %e, float %x, i32 0, i32 0, i32 2, i1 true) #6\n  tail call void @air.atomic.global.store.f32(ptr addrspace(1) %p, float %x, i32 0, i32 2, i1 true)\n  ret float %r\n}\n"
+rc, out = run("repair", FA, "unrecognized AIR intrinsic family: air.atomic.global.cmpxchg.weak.f32")
+check("a compare-exchange of a float works on its bits and hands back what it found", rc == 0 and ".f32(" not in out and out.count("alloca i32") == 1 and out.index("alloca i32") < out.index("alloca float") and re.search(r"%r = bitcast i32 \S+ to float", out) and re.search(r"store float \S+, ptr %e", out), out)
+check("its declarations are added once", out.count("declare i32 @air.atomic.global.cmpxchg.weak.i32(") == 1 and out.count("declare void @air.atomic.global.store.i32(") == 1, out)
+for why in ("air.quad_min.f32", "air.simd_active_threads_mask.i64", "air.unpack.unorm.rgb565.v3f32", WHY, "air.atomic.global.load.f32"): check(f"known refusal: {why[:40]}", run("knows", "", why)[0] == 0)
+check("the loader goes on while the next refusal is one a rule knows", re.search(r"for \(int round = 0; again && rc && round < 4 && nvmtl_air_repair_knows\(why\)", LOAD) is not None)
+
 print(f"{len(bad)} failed"); sys.exit(1 if bad else 0)
