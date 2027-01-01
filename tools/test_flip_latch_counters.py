@@ -139,7 +139,7 @@ struct Config {
     struct { struct { bool activeChanged = false, displaysChanged = false, modeChanged = false; } flags; } headRequestedConfig[4];
 };
 struct FB {
-    Kms *fKms=nullptr; void *fDev=this; unsigned fHead=0; bool fSubmissionFaulted=false, fSubmissionSeen=false;
+    Kms *fKms=nullptr; void *fDev=this; unsigned fHead=0; bool fSubmissionFaulted=false, fSubmissionSeen=false, fPriorAwaited=false;
     bool fModeSet = true, fDpyLost = false, fHeadSlept = false, fProxy = false, fHidden = false, fSurActive = false;
     void *fSurf = this, *fTracePendingSurface = nullptr;
     uint64_t fTracePending = 0;

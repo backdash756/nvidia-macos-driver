@@ -77,6 +77,7 @@ enum NVRMDisplayGatePath : uint32_t {
 static volatile SInt64 gGatePasses[kDisplayGatePaths], gGateWaitNs[kDisplayGatePaths], gGateHeldNs[kDisplayGatePaths];
 static volatile SInt64 gGateWaitMaxNs[kDisplayGatePaths], gGateHeldMaxNs[kDisplayGatePaths];
 static volatile SInt64 gGatePriorNs, gGatePriorMaxNs, gGateZeroNs, gGateZeroMaxNs;   // parts of the held time
+static volatile SInt64 gPriorFreeNs, gPriorFreeMaxNs;   // the same wait ahead of the gate, not held
 static volatile SInt64 gCntFlipHit, gCntFlipMiss;   // flip cache
 static void nvrmStatMax(volatile SInt64 *most, SInt64 value)
 {
@@ -844,6 +845,8 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     enum { kPriorDone = 0, kPriorLate = 1, kPriorStuck = 2 };
     uint64_t flipWaitUs();
     int priorFlipState();
+    bool awaitPriorFlip();
+    bool fPriorAwaited = false;   // this present has spent its wait already
     // The primary surface of the last accepted submit, its mode, and whether it was a present: what a
     // faulted head needs to take presents again once NVKMS reports that flip complete (recoverSubmission).
     struct NvKmsKapiSurface *fPendingFront = nullptr;
@@ -2461,12 +2464,45 @@ int NVRMNVDAFramebuffer::priorFlipState()
 {
     if (!fSubmissionSeen) return kPriorDone;
     const uint64_t start = mach_absolute_time();
-    const bool done = waitFlipDone(flipWaitUs());
+    const uint64_t limitUs = fPriorAwaited ? 0 : flipWaitUs();
+    fPriorAwaited = false;
+    const bool done = waitFlipDone(limitUs);
     nvrmStatSince(start, &gGatePriorNs, &gGatePriorMaxNs);
     if (done) return kPriorDone;
     uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - fFlipSubmitAbs, &ns);
     if (ns / 1000 >= kFlipStuckUs) return kPriorStuck;
     return kPriorLate;
+}
+// The same wait ahead of the display gate, which every head, the cursor and every VRAM grant share: a 60 Hz display waiting
+// for its vblank inside it held a 180 Hz one, and the cursor, for up to a period and a quarter. Everything is read under
+// the gate; only the sleep is outside, so the caller takes the gate afterwards and checks again. False = the flip is still
+// pending after the whole bound. A thread that holds the gate already is left to priorFlipState().
+bool NVRMNVDAFramebuffer::awaitPriorFlip()
+{
+    IORecursiveLock *const lock = startLock();
+    if (!lock || IORecursiveLockHaveLock(lock)) return true;
+    const uint64_t start = mach_absolute_time();
+    uint64_t end = 0;
+    bool landed = true;
+    for (;;) {
+        IORecursiveLockLock(lock);
+        NvBool pending = NV_FALSE;
+        const bool wait = !OSAddAtomic(0, &fStopping) && fKms && fDev && fHead < 8 && fSubmissionSeen && !fSubmissionFaulted &&
+                          fKms->getFlipPendingStatus(fDev, fHead, NVKMS_KAPI_LAYER_PRIMARY_IDX, &pending) && pending;
+        const uint64_t limitUs = wait && !end ? flipWaitUs() : 0;
+        IORecursiveLockUnlock(lock);
+        if (!wait) break;
+        if (!end) clock_interval_to_deadline((uint32_t)limitUs, kMicrosecondScale, &end);
+        if (mach_absolute_time() >= end) { landed = false; break; }
+        uint64_t next = 0; clock_interval_to_deadline(250, kMicrosecondScale, &next);
+        if (next > end) next = end;
+        if (!sFlipWaitLock) { IOSleep(1); continue; }
+        IOLockLock(sFlipWaitLock);
+        IOLockSleepDeadline(sFlipWaitLock, (event_t)&sFlipWakeEv[fHead], next, THREAD_UNINT);
+        IOLockUnlock(sFlipWaitLock);
+    }
+    if (end) nvrmStatSince(start, &gPriorFreeNs, &gPriorFreeMaxNs);
+    return landed;
 }
 // A flip that missed kFlipStuckUs faults the head, and nothing cleared that before a reboot: after a hot-plug, whose mode
 // sets hold every head's flips for seconds, one display refused every present and every mode until then. The fault ends
@@ -5089,8 +5125,9 @@ static int nvrmfb_gate_stats_sysctl SYSCTL_HANDLER_ARGS
                          (long long)gGatePasses[i], (long long)gGateWaitNs[i] / 1000, (long long)gGateWaitMaxNs[i] / 1000,
                          (long long)gGateHeldNs[i] / 1000, (long long)gGateHeldMaxNs[i] / 1000);
     if (used < (int)sizeof text)
-        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero held_us=%lld/%lld",
-                 (long long)gGatePriorNs / 1000, (long long)gGatePriorMaxNs / 1000, (long long)gGateZeroNs / 1000, (long long)gGateZeroMaxNs / 1000);
+        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero held_us=%lld/%lld; prior-flip free_us=%lld/%lld",
+                 (long long)gGatePriorNs / 1000, (long long)gGatePriorMaxNs / 1000, (long long)gGateZeroNs / 1000, (long long)gGateZeroMaxNs / 1000,
+                 (long long)gPriorFreeNs / 1000, (long long)gPriorFreeMaxNs / 1000);
     return sysctl_handle_string(oidp, text, sizeof text, req);
 }
 SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_gate_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nvrmfb_gate_stats_sysctl, "A",
@@ -5503,8 +5540,11 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                                    unsigned pitch, int *rcOut, bool pure, UInt64 cookie, const NMFlickerLink *link,
                                    const NVRMVramRequest *copied)
 {
+    retain(); NVRMCallReference self(this);   // stop() gets the gate while this thread sleeps outside it
+    const bool landed = awaitPriorFlip();
     NVRMDisplayGate gate(kDisplayGateFlip, fHead, link ? link->sequence : 0);
-    if (!gate.valid() || !recoverSubmission() || fFaultDark) return false;
+    if (!gate.valid() || !recoverSubmission() || fFaultDark || OSAddAtomic(0, &fStopping)) return false;
+    fPriorAwaited = !landed;
     if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
                    copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
     unsigned long long bar1 = 0;
