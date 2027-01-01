@@ -38,6 +38,7 @@ static const char *nvmtl_air_dis_path(void) {
     return path[0] ? path : NULL;
 }
 #include <unistd.h>
+#include <mach-o/loader.h>
 static inline const char *nvmtl_pick_ll(const char *staged, const char *dev) {
     return access(staged, R_OK) == 0 ? staged : dev;
 }
@@ -1268,6 +1269,32 @@ static void nvmtl_translate_failure_note(NSString *key, NSString *why) {
     @synchronized([NSProcessInfo processInfo]) { if (!gTranslateFailures) gTranslateFailures = [NSMutableDictionary new]; gTranslateFailures[key] = why; }
 }
 
+// The same for later processes: a refusal that took long is kept beside the translated shaders, as "<plug-in build>\n<reason>".
+// The name carries the translator's build and modes like a shader's does; the repairs (nvmtl_air_repair.h) belong to the
+// plug-in, so a refusal noted by another build of it does not count. Short ones are cheaper to repeat than to look up.
+#define NVMTL_REFUSAL_WORTH_NS 20000000ull
+static NSString *nvmtl_plugin_build(void) {
+    static NSString *id; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Dl_info info; if (!dladdr((const void *)&nvmtl_plugin_build, &info) || !info.dli_fbase) return;
+        const struct mach_header_64 *h = info.dli_fbase; const uint8_t *p = (const uint8_t *)(h + 1);
+        for (uint32_t i = 0; i < h->ncmds; i++) {
+            const struct load_command *c = (const void *)p;
+            if (c->cmd == LC_UUID) { id = [[[NSUUID alloc] initWithUUIDBytes:((const struct uuid_command *)c)->uuid] UUIDString]; break; }
+            p += c->cmdsize;
+        }
+    });
+    return id;
+}
+static NSString *nvmtl_refusal_path(NSData *air, NSString *stage) {
+    if (getenv("NVMTL_SPVCACHE_OFF") || getenv("NVMTL_NO_REFUSAL_CACHE") || !nvmtl_plugin_build()) return nil;
+    return nvmtl_spvcache_path(air, [@"refused-" stringByAppendingString:stage]);
+}
+static NSString *nvmtl_refusal_read(NSString *path) {
+    NSData *d = nvmtl_cache_read(path); NSString *t = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil, *mine = [nvmtl_plugin_build() stringByAppendingString:@"\n"];
+    return [t hasPrefix:mine] && t.length > mine.length ? [t substringFromIndex:mine.length] : nil;
+}
+
 NSData *nvmtl_compile_library_entry(NSData *air, NSString *ll, NSString *stage, NSString *name, NSString **error) {
     if (!air || !ll || !stage || !nvmtl_xlate_ready()) { if(error)*error=@"missing entry or translator"; return nil; }
     if (air.length >= 20 && *(const uint32_t *)air.bytes == 0x07230203u) return air;
@@ -1308,8 +1335,20 @@ NSData *nvmtl_compile_library_entry(NSData *air, NSString *ll, NSString *stage, 
                 if (error) *error = known;
                 return nil;
             }
+            NSString *refusal = nvmtl_refusal_path(air, nvmtl_repair_cache_stage(ll, stage)), *earlier = nvmtl_refusal_read(refusal);
+            if (earlier) {
+                nvlog("library: translate %s (%s) FAILED in an earlier process: %s", name.UTF8String, stage.UTF8String, earlier.UTF8String);
+                nvmtl_cache_touch(refusal); nvmtl_translate_failure_note(sfKey, earlier);
+                nvmtl_sf_publish(sf, sfKey.UTF8String, NULL); nvmtl_sf_retire(sf, sfKey.UTF8String);
+                if (error) *error = earlier; return nil;
+            }
             gSpvMiss++;
+            const uint64_t asked = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
             if (xlate(ll.UTF8String, stage.UTF8String, &spv, &spvn, err, sizeof err) != 0) {
+                if (err[0] && refusal && clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - asked > NVMTL_REFUSAL_WORTH_NS) {
+                    NSData *d = [[NSString stringWithFormat:@"%@\n%s", nvmtl_plugin_build(), err] dataUsingEncoding:NSUTF8StringEncoding];
+                    nvmtl_cache_io(^{ if (d) (void)nvmtl_cache_write(refusal, d); });
+                }
                 nvlog("library: translate %s (%s) FAILED: %s", name.UTF8String, stage.UTF8String, err);
                 nvmtl_translate_failure_note(sfKey, @(err));
                 nvmtl_failed_air_store(name, stage.UTF8String, err, ll);
