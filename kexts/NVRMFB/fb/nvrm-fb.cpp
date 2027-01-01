@@ -70,8 +70,24 @@ public:
 };
 enum NVRMDisplayGatePath : uint32_t {
     kDisplayGateOther, kDisplayGateFlip, kDisplayGateCursor,
-    kDisplayGateCursorImage, kDisplayGateVramGrant, kDisplayGateVramRelease,
+    kDisplayGateCursorImage, kDisplayGateVramGrant, kDisplayGateVramRelease, kDisplayGatePaths
 };
+// Always on, unlike the flicker trace: three clock reads and three additions per pass. Nanoseconds. A nested pass of the same
+// thread counts again inside its outer one.
+static volatile SInt64 gGatePasses[kDisplayGatePaths], gGateWaitNs[kDisplayGatePaths], gGateHeldNs[kDisplayGatePaths];
+static volatile SInt64 gGateWaitMaxNs[kDisplayGatePaths], gGateHeldMaxNs[kDisplayGatePaths];
+static volatile SInt64 gGatePriorNs, gGatePriorMaxNs, gGateZeroNs, gGateZeroMaxNs;   // parts of the held time
+static volatile SInt64 gCntFlipHit, gCntFlipMiss;   // flip cache
+static void nvrmStatMax(volatile SInt64 *most, SInt64 value)
+{
+    for (SInt64 old = __atomic_load_n(most, __ATOMIC_RELAXED); value > old; old = __atomic_load_n(most, __ATOMIC_RELAXED))
+        if (OSCompareAndSwap64((UInt64)old, (UInt64)value, (volatile UInt64 *)most)) return;
+}
+static void nvrmStatSince(uint64_t start, volatile SInt64 *sum, volatile SInt64 *most)
+{
+    uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
+    OSAddAtomic64((SInt64)ns, sum); nvrmStatMax(most, (SInt64)ns);
+}
 class NVRMDisplayGate {
     IORecursiveLock *lock;
     NVRMDisplayGatePath path;
@@ -83,19 +99,24 @@ public:
         : lock(startLock()), path(operation), head(displayHead), present(presentSequence)
     {
         if (!lock) return;
-        if (nmFlickerEnabled()) entered = mach_absolute_time();
+        entered = mach_absolute_time();
         IORecursiveLockLock(lock);
-        if (entered) acquired = mach_absolute_time();
+        acquired = mach_absolute_time();
     }
     ~NVRMDisplayGate()
     {
         if (!lock) return;
-        const uint64_t leaving = acquired ? mach_absolute_time() : 0;
+        const uint64_t leaving = mach_absolute_time();
         IORecursiveLockUnlock(lock);
-        if (leaving) {
-            uint64_t waitNs = 0, heldNs = 0;
-            absolutetime_to_nanoseconds(acquired - entered, &waitNs);
-            absolutetime_to_nanoseconds(leaving - acquired, &heldNs);
+        uint64_t waitNs = 0, heldNs = 0;
+        absolutetime_to_nanoseconds(acquired - entered, &waitNs);
+        absolutetime_to_nanoseconds(leaving - acquired, &heldNs);
+        if (path < kDisplayGatePaths) {
+            OSAddAtomic64(1, &gGatePasses[path]);
+            OSAddAtomic64((SInt64)waitNs, &gGateWaitNs[path]); nvrmStatMax(&gGateWaitMaxNs[path], (SInt64)waitNs);
+            OSAddAtomic64((SInt64)heldNs, &gGateHeldNs[path]); nvrmStatMax(&gGateHeldMaxNs[path], (SInt64)heldNs);
+        }
+        if (nmFlickerEnabled()) {
             if (waitNs >= 1000000 || heldNs >= 1000000)
                 nmFlicker(NM_DISPLAY_GATE, head, present, 0, nullptr, nullptr, waitNs, heldNs, path);
         }
@@ -2439,7 +2460,10 @@ uint64_t NVRMNVDAFramebuffer::flipWaitUs()
 int NVRMNVDAFramebuffer::priorFlipState()
 {
     if (!fSubmissionSeen) return kPriorDone;
-    if (waitFlipDone(flipWaitUs())) return kPriorDone;
+    const uint64_t start = mach_absolute_time();
+    const bool done = waitFlipDone(flipWaitUs());
+    nvrmStatSince(start, &gGatePriorNs, &gGatePriorMaxNs);
+    if (done) return kPriorDone;
     uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - fFlipSubmitAbs, &ns);
     if (ns / 1000 >= kFlipStuckUs) return kPriorStuck;
     return kPriorLate;
@@ -5054,6 +5078,23 @@ SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_release_bytes, CTLFLAG_RD | CTLFLAG_LO
 SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_refused_budget, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gCntRefusedBudget, "grants refused: BAR1 budget spent");
 SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_refused_frag, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gCntRefusedFrag, "grants refused: free bytes but no hole fits");
 SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_refused_rm, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gCntRefusedRm, "grants refused: a hole fits, RM mapping failed");
+SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_flip_cache_hits,        CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gCntFlipHit,        "zero-copy flips whose surface was cached");
+SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_flip_cache_misses,      CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gCntFlipMiss,       "zero-copy flips that had to make a surface");
+static int nvrmfb_gate_stats_sysctl SYSCTL_HANDLER_ARGS
+{
+    static const char *const name[kDisplayGatePaths] = { "other", "flip", "cursor", "cursor-image", "vram-grant", "vram-release" };
+    char text[1024]; int used = 0;
+    for (unsigned i = 0; i < kDisplayGatePaths && used < (int)sizeof text; i++)
+        used += snprintf(text + used, sizeof text - (size_t)used, "%s n=%lld wait_us=%lld/%lld held_us=%lld/%lld; ", name[i],
+                         (long long)gGatePasses[i], (long long)gGateWaitNs[i] / 1000, (long long)gGateWaitMaxNs[i] / 1000,
+                         (long long)gGateHeldNs[i] / 1000, (long long)gGateHeldMaxNs[i] / 1000);
+    if (used < (int)sizeof text)
+        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero held_us=%lld/%lld",
+                 (long long)gGatePriorNs / 1000, (long long)gGatePriorMaxNs / 1000, (long long)gGateZeroNs / 1000, (long long)gGateZeroMaxNs / 1000);
+    return sysctl_handle_string(oidp, text, sizeof text, req);
+}
+SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_gate_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nvrmfb_gate_stats_sysctl, "A",
+            "display gate per entry: passes, wait and held time, each sum/longest in us");
 static volatile SInt64 gVramBudgetBytes = 0;
 SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_budget_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gVramBudgetBytes, "the BAR1 grant budget in force");
 SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_vram_mapped_bytes,  CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&gVramMappedBytes,  "the BAR1 budget counter, live");
@@ -5136,6 +5177,8 @@ static void nvrmfbInstallSysctl(void)
     nmFlickerInit();
     sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_enable);
     sysctl_register_oid(&sysctl__debug_nvrmfb_flicker_trace);
+    sysctl_register_oid(&sysctl__debug_nvrmfb_gate_stats);
+    sysctl_register_oid(&sysctl__debug_nvrmfb_flip_cache_hits); sysctl_register_oid(&sysctl__debug_nvrmfb_flip_cache_misses);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grants);   sysctl_register_oid(&sysctl__debug_nvrmfb_vram_grant_bytes);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_releases); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_release_bytes);
     sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_budget); sysctl_register_oid(&sysctl__debug_nvrmfb_vram_refused_frag);
@@ -5301,7 +5344,9 @@ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
         return false;
     }
 
+    const uint64_t zero0 = mach_absolute_time();
     nvu_zero_wide(kva, (size_t)want);
+    nvrmStatSince(zero0, &gGateZeroNs, &gGateZeroMaxNs);
     volatile NvU64 *q = (volatile NvU64 *)kva;
     q[0] = 0x5A5AA5A5C0FFEE01ull;
     NvU64 back = q[0];
@@ -5495,6 +5540,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                 fFlipCache[i].pitch == pitch && fFlipCache[i].w == w && fFlipCache[i].h == h) { surf = fFlipCache[i].surf; break; }
         IOSimpleLockUnlockEnableInterrupt(fFlipCacheLock, state);
     }
+    if (mem) OSAddAtomic64(1, surf ? &gCntFlipHit : &gCntFlipMiss);
     if (surf && link && mem) nmFlicker(NM_CACHE_HIT, fHead, link->sequence, link->sid, mem, surf, bar1, cookie);
     if (!surf) {
         // Prior accepted submissions complete before returning; no non-front cache entry is in flight.

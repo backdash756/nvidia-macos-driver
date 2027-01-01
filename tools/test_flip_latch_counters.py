@@ -88,6 +88,8 @@ static int64_t gClock = 0;   // nanoseconds, the absolute-time unit here
 static uint64_t mach_absolute_time() { gClock += 1000; return (uint64_t)gClock; } // +1 us per call
 static void IOSleep(unsigned) { gClock += 1000000; }
 static SInt32 OSIncrementAtomic(volatile SInt32 *p) { return (*p)++; }
+static long long gGatePriorNs, gGatePriorMaxNs;   // the display-gate statistics are not under test here
+static void nvrmStatSince(uint64_t, long long *, long long *) {}
 static void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) { *ns = t; }
 static void nanoseconds_to_absolutetime(uint64_t ns, uint64_t *abs) { *abs = ns; }
 enum { kMicrosecondScale = 1000, kMillisecondScale = 1000000, THREAD_UNINT = 0 };
