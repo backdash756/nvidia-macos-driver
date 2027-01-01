@@ -78,6 +78,7 @@ static volatile SInt64 gGatePasses[kDisplayGatePaths], gGateWaitNs[kDisplayGateP
 static volatile SInt64 gGateWaitMaxNs[kDisplayGatePaths], gGateHeldMaxNs[kDisplayGatePaths];
 static volatile SInt64 gGatePriorNs, gGatePriorMaxNs;   // part of the held time
 static volatile SInt64 gPriorFreeNs, gPriorFreeMaxNs, gGateZeroNs, gGateZeroMaxNs;   // the same wait ahead of the gate; clearing VRAM: not held
+static volatile SInt64 gGateFreeNs, gGateFreeMaxNs;   // giving VRAM back: not held
 static volatile SInt64 gCntFlipHit, gCntFlipMiss;   // flip cache
 static void nvrmStatMax(volatile SInt64 *most, SInt64 value)
 {
@@ -5131,9 +5132,10 @@ static int nvrmfb_gate_stats_sysctl SYSCTL_HANDLER_ARGS
                          (long long)gGatePasses[i], (long long)gGateWaitNs[i] / 1000, (long long)gGateWaitMaxNs[i] / 1000,
                          (long long)gGateHeldNs[i] / 1000, (long long)gGateHeldMaxNs[i] / 1000);
     if (used < (int)sizeof text)
-        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero free_us=%lld/%lld; prior-flip free_us=%lld/%lld",
+        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero free_us=%lld/%lld; prior-flip free_us=%lld/%lld; vram-free free_us=%lld/%lld",
                  (long long)gGatePriorNs / 1000, (long long)gGatePriorMaxNs / 1000, (long long)gGateZeroNs / 1000, (long long)gGateZeroMaxNs / 1000,
-                 (long long)gPriorFreeNs / 1000, (long long)gPriorFreeMaxNs / 1000);
+                 (long long)gPriorFreeNs / 1000, (long long)gPriorFreeMaxNs / 1000,
+                 (long long)gGateFreeNs / 1000, (long long)gGateFreeMaxNs / 1000);
     return sysctl_handle_string(oidp, text, sizeof text, req);
 }
 SYSCTL_PROC(_debug, OID_AUTO, nvrmfb_gate_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, nvrmfb_gate_stats_sysctl, "A",
@@ -5430,6 +5432,7 @@ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
 
 bool NVRMNVDAFramebuffer::vramRelease(struct NVRMVramRequest *r)
 {
+    retain(); NVRMCallReference self(this);   // stop() gets the gate while the memory goes back outside it
     NVRMDisplayGate gate(kDisplayGateVramRelease, fHead); if (!gate.valid()) return false;
     struct NvKmsKapiMemory *mem = (struct NvKmsKapiMemory *)r->handle;
     if (!mem || !fKms || !fDev) return false;
@@ -5438,8 +5441,15 @@ bool NVRMNVDAFramebuffer::vramRelease(struct NVRMVramRequest *r)
     if (!gAllocations.remove(mem, r->allocationCookie)) return false;
     nmFlicker(NM_RELEASE, fHead, 0, 0, mem, r->kva, bar1, r->allocationCookie);
     advanceFlipEpoch();   // every cached surface made before this free stops matching (see gFlipEpoch)
+    // Out of gAllocations nobody can flip to this memory or release it again, and a surface still on a panel holds its own
+    // reference. Giving it back took up to 48 ms, and the cursor waited as long, so the displays go on meanwhile. Until
+    // the gate is back the budget and the hole table still count it, which errs on the safe side.
+    gate.leave();
+    const uint64_t free0 = mach_absolute_time();
     if (r->kva) fKms->unmapMemory(fDev, mem, NVKMS_KAPI_MAPPING_TYPE_KERNEL, r->kva);
     fKms->freeMemory(fDev, mem);
+    nvrmStatSince(free0, &gGateFreeNs, &gGateFreeMaxNs);
+    gate.enter();
     if (fBar1Base && r->phys >= fBar1Base && r->actualSize) nvrmHolesRemove(&gVramHoles, r->phys - fBar1Base, r->actualSize);
     if (r->actualSize) OSAddAtomic64(-(SInt64)r->actualSize, &gVramMappedBytes);
     OSAddAtomic64(1, &gCntRelease); OSAddAtomic64((SInt64)r->actualSize, &gCntReleaseBytes);
@@ -5551,6 +5561,12 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                                    const NVRMVramRequest *copied)
 {
     retain(); NVRMCallReference self(this);   // stop() gets the gate while this thread sleeps outside it
+    // The reference of an evicted surface can be the last one, and then it gives the memory back. Declared ahead of the
+    // gate, so that happens after the gate is left.
+    struct Evicted {
+        struct NvKmsKapiFunctionsTable *kms = nullptr; struct NvKmsKapiDevice *dev = nullptr; struct NvKmsKapiMemory *pin = nullptr;
+        ~Evicted() { if (pin) { const uint64_t t = mach_absolute_time(); kms->freeMemory(dev, pin); nvrmStatSince(t, &gGateFreeNs, &gGateFreeMaxNs); } }
+    } evicted;
     const bool landed = awaitPriorFlip();
     NVRMDisplayGate gate(kDisplayGateFlip, fHead, link ? link->sequence : 0);
     if (!gate.valid() || !recoverSubmission() || fFaultDark || OSAddAtomic(0, &fStopping)) return false;
@@ -5616,7 +5632,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
             }
             nmFlicker(NM_CACHE_EVICT, fHead, fTraceFlip, 0, entry.mem, entry.surf, 0, entry.cookie);
             fKms->destroySurface(fDev, entry.surf);
-            if (entry.pin) fKms->freeMemory(fDev, entry.pin);
+            evicted.kms = fKms; evicted.dev = fDev; evicted.pin = entry.pin;
             entry = {};
         }
         struct NvKmsKapiMemory *pin = fKms->dupMemory(fDev, fDev, mem);
