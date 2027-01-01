@@ -256,6 +256,8 @@ static bool nvrmRootFile(const char *path)
     vfs_context_rele(ctx);
     return ok;
 }
+// Display changes seen so far. A mode list read across one is never used (edidModeFor).
+static volatile SInt32 gModeListEpoch = 0;
 // getDynamicDisplayInfo with the display's EDID override, when there is one
 static NvBool nvrmDynamicDisplayInfo(struct NvKmsKapiFunctionsTable *kms, struct NvKmsKapiDevice *dev, struct NvKmsKapiDynamicDisplayParams *dd)
 {
@@ -712,6 +714,16 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     unsigned addRotatedDesktops(unsigned n);
     void computeScanoutCaps(NvU32 pitchAlign);
     unsigned fEdidHits = 0;
+    // The display's valid NVKMS modes, read once for the burst of timings macOS asks about (edidModeFor).
+    static const unsigned kModeListMax = 256;
+    struct NvKmsKapiDisplayMode *fModeList = nullptr;
+    unsigned fModeListN = 0;
+    bool fModeListValid = false;
+    SInt32 fModeListEpoch = 0;
+    uint64_t fModeListAbs = 0;
+    IOLock *fModeListLock = nullptr;
+    unsigned fModeListAsks = 0, fModeListReads = 0; uint64_t fModeListNs = 0;
+    bool readModeList();
     static void dtToKapi(const IODetailedTimingInformationV2 *d, struct NvKmsKapiDisplayMode *m);
     IOReturn switchMode(IODisplayModeID id, const struct NvKmsKapiDisplayMode &m, NvU32 w, NvU32 h, UInt32 transform);
     void publishTimingCaps();
@@ -876,6 +888,7 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
         // A display connected (or a connector changed) after boot: look for it off this context, after a short
         // settle (EDID reads follow the hot-plug interrupt).
         if (event->type == NVKMS_EVENT_TYPE_DPY_CHANGED || event->type == NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED) {
+            OSIncrementAtomic(&gModeListEpoch);
             nmFlicker(NM_TOPOLOGY, UINT32_MAX, 0, 0, nullptr, nullptr, 0, 0, event->type);
             hotplugKick();
         }
@@ -2119,6 +2132,7 @@ void NVRMNVDAFramebuffer::hotplugFire(thread_call_param_t, thread_call_param_t)
             // display-wake path uses (reflip). Only on that transition, so other display events cause no modeset.
             if (!dynOk) continue;
             gDpy[kdpy].connected = dd->connected ? NV_TRUE : NV_FALSE;
+            OSIncrementAtomic(&gModeListEpoch);   // the query above reads the EDID NVKMS builds the mode list from
             bool audioTypeChanged = false;
             if (dd->connected && kdpy >= 0) {
                 NvU32 connectorType = gDpy[kdpy].internal ? 0 :
@@ -3377,6 +3391,8 @@ bool NVRMNVDAFramebuffer::start(IOService *provider)
     }
     fFlipCacheLock = IOSimpleLockAlloc();
     if (!fFlipCacheLock) return false;
+    if (!fModeListLock) fModeListLock = IOLockAlloc();
+    if (!fModeListLock) return false;
     struct NVRMDisplayPointers displayPtrs = {};
     displayPtrs.version = NVRM_DISPLAY_PTRS_ABI_VERSION;
     {
@@ -3644,6 +3660,8 @@ IOReturn NVRMNVDAFramebuffer::getAppleSense(IOIndex connectIndex, UInt32 *senseT
 void NVRMNVDAFramebuffer::free()
 {
     if (fFlipCacheLock) { IOSimpleLockFree(fFlipCacheLock); fFlipCacheLock = nullptr; }
+    if (fModeList) { IOFree(fModeList, kModeListMax * sizeof *fModeList); fModeList = nullptr; }
+    if (fModeListLock) { IOLockFree(fModeListLock); fModeListLock = nullptr; }
     if (fCurStateLock) { IOSimpleLockFree(fCurStateLock); fCurStateLock = nullptr; }
     fConsKva = nullptr; OSSafeReleaseNULL(fConsMap); OSSafeReleaseNULL(fConsMem);
     OSSafeReleaseNULL(fPxMap);
@@ -3876,21 +3894,57 @@ void NVRMNVDAFramebuffer::dtToKapi(const IODetailedTimingInformationV2 *d, struc
     k.flags.hSyncPos = (d->horizontalSyncConfig & 1) ? 1 : 0; k.flags.hSyncNeg = k.flags.hSyncPos ? 0 : 1;
     k.flags.vSyncPos = (d->verticalSyncConfig & 1) ? 1 : 0;   k.flags.vSyncNeg = k.flags.vSyncPos ? 0 : 1;
 }
+static const uint64_t kModeListNs = 1000000000ull;
+// Reads the whole list. NVKMS validates every mode up to the index it is asked for, so one pass costs 5-10 ms, and asking
+// it again for each of the ~200 timings macOS offers per display took most of a second, several times per hot-plug.
+bool NVRMNVDAFramebuffer::readModeList()
+{
+    const size_t bytes = kModeListMax * sizeof(struct NvKmsKapiDisplayMode);
+    struct NvKmsKapiDisplayMode *list = (struct NvKmsKapiDisplayMode *)IOMalloc(bytes);
+    if (!list) return false;
+    const SInt32 epoch = OSAddAtomic(0, &gModeListEpoch);
+    const uint64_t t0 = mach_absolute_time();
+    unsigned n = 0; bool whole = true;
+    for (NvU32 i = 0; i < kModeListMax; i++) {
+        struct NvKmsKapiDisplayMode m = {}; NvBool valid = NV_FALSE, pref = NV_FALSE;
+        const int r = fKms->getDisplayMode(fDev, fDisplay, i, &m, &valid, &pref);
+        if (r < 0) { whole = false; break; }
+        if (r == 0) break;   // past the last mode, and so is every higher index
+        if (valid) list[n++] = m;
+    }
+    const uint64_t now = mach_absolute_time();
+    uint64_t ns = 0; absolutetime_to_nanoseconds(now - t0, &ns);
+    IOLockLock(fModeListLock);
+    struct NvKmsKapiDisplayMode *old = fModeList;
+    fModeList = list; fModeListN = n; fModeListEpoch = epoch; fModeListAbs = now; fModeListValid = whole;
+    fModeListReads++; fModeListNs += ns;
+    IOLockUnlock(fModeListLock);
+    if (old) IOFree(old, bytes);
+    return whole;
+}
 bool NVRMNVDAFramebuffer::edidModeFor(const IODetailedTimingInformationV2 *d, struct NvKmsKapiDisplayMode *out)
 {
-    if (!fKms || !fDev || !fDisplay || !d->pixelClock) return false;
+    if (!fKms || !fDev || !fDisplay || !d->pixelClock || !fModeListLock) return false;
     const NvU32 ht = d->horizontalActive + d->horizontalBlanking, vt = d->verticalActive + d->verticalBlanking;
-    for (NvU32 i = 0; i < 256; i++) {
-        struct NvKmsKapiDisplayMode m = {}; NvBool valid = NV_FALSE, pref = NV_FALSE;
-        int r = fKms->getDisplayMode(fDev, fDisplay, i, &m, &valid, &pref);
-        if (r < 0) break;
-        if (r == 0 || !valid) continue;
-        const struct NvKmsKapiDisplayModeTimings &k = m.timings;
-        if (k.hVisible != d->horizontalActive || k.vVisible != d->verticalActive || k.hTotal != ht || k.vTotal != vt) continue;
-        const NvU64 pc = k.pixelClockHz, want = d->pixelClock, diff = pc > want ? pc - want : want - pc;
-        if (diff * 500 > want) continue;
-        *out = m; fEdidHits++;
-        return true;
+    for (int pass = 0; pass < 2; pass++) {
+        bool hit = false;
+        IOLockLock(fModeListLock);
+        if (!pass) fModeListAsks++;
+        uint64_t age = 0; absolutetime_to_nanoseconds(mach_absolute_time() - fModeListAbs, &age);
+        // the list just read answers this timing in any case, as one pass over NVKMS did; only later ones need it current
+        const bool usable = fModeList && (pass || (fModeListValid && age < kModeListNs && fModeListEpoch == OSAddAtomic(0, &gModeListEpoch)));
+        for (unsigned i = 0; usable && i < fModeListN; i++) {
+            const struct NvKmsKapiDisplayModeTimings &k = fModeList[i].timings;
+            if (k.hVisible != d->horizontalActive || k.vVisible != d->verticalActive || k.hTotal != ht || k.vTotal != vt) continue;
+            const NvU64 pc = k.pixelClockHz, want = d->pixelClock, diff = pc > want ? pc - want : want - pc;
+            if (diff * 500 > want) continue;
+            *out = fModeList[i]; fEdidHits++; hit = true;
+            break;
+        }
+        IOLockUnlock(fModeListLock);
+        if (hit) return true;
+        if (usable) return false;
+        (void)readModeList();
     }
     return false;
 }
@@ -4628,6 +4682,13 @@ IOReturn NVRMNVDAFramebuffer::setDetailedTimings(OSArray *array)
     } else fBootInDT = true;
     FBLOG("fb%u setDetailedTimings: %u timing(s) installed (%u from macOS, %u refresh rates from NVKMS; %u malformed, %u offered), current 0x%x, EDID matches so far %u",
           fIndex, n, fromMac, n - fromMac, bad, array->getCount(), (unsigned)fCurId, fEdidHits);
+    if (fModeListLock) {
+        IOLockLock(fModeListLock);
+        const unsigned asks = fModeListAsks, reads = fModeListReads; const uint64_t ns = fModeListNs;
+        fModeListAsks = fModeListReads = 0; fModeListNs = 0;
+        IOLockUnlock(fModeListLock);
+        FBLOG("fb%u mode list: %u timings looked up, %u reads from NVKMS in %llu us", fIndex, asks, reads, (unsigned long long)(ns / 1000));
+    }
     for (unsigned i = 0; i < n && i < 24; i++)
         FBLOGV("  dt 0x%x raster %ux%u desktop %ux%u rotation 0x%x pclk %llu", fDT[i].detailedTimingModeID, fDT[i].horizontalActive, fDT[i].verticalActive,
               fDT[i].horizontalScaled, fDT[i].verticalScaled, (unsigned)(fDT[i].scalerFlags & kIOScaleRotateFlags), (unsigned long long)fDT[i].pixelClock);
