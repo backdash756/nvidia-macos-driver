@@ -85,7 +85,7 @@ check("a form the translator has is left alone", run("repair", "declare i32 @air
 check("refusals with a rule are known, others are not", run("knows", "", SAMPLER)[0] == 0 and run("knows", "", "unsupported Metal visible function reference")[0] == 3)
 for fn in ("xlate", "xlate_sampler", "xlate_fc"):
     check(f"{fn} goes through the repair", re.search(r"\b%s = nvmtl_%s_repairing;" % (fn, fn), LOAD))
-check("the application's own text is translated first", re.search(r"nvmtl_translate_repairing\([^{]*\{\n    const int rc = run\(ll, out, len, err, cap\);", LOAD))
+check("the application's own text is translated first", re.search(r"nvmtl_translate_repairing_text\([^{]*\{\n    const int rc = run\(ll, out, len, err, cap\);", LOAD))
 check("shaders the pair rewrite may change have their own cache name in both places that build it", LOAD.count("nvmtl_spvcache_path(air, nvmtl_repair_cache_stage(ll, stage))") == 2 and "nvmtl_spvcache_path(air, stage)" not in LOAD)
 # SIMD-group, quad-group and atomic functions without a lowering
 def one(t, name, args, more=""):

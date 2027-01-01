@@ -3350,6 +3350,7 @@ static BOOL nvmtl_family_answer(NSInteger f, BOOL yes, const char *why)
 #import "NVMTLObjects.m"
 #import "NVMTLMetalFXDLSS.m"
 #import "NVMTLForward.m"
+#import "nvmtl_air_math.m"
 #import "nvmtl_air_repair.m"
 #import "NVMTLLibraryLoad.m"
 #import "NVMTLGL.m"

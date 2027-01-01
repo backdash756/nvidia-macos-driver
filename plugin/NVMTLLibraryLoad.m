@@ -145,8 +145,38 @@ static int nvmtl_air_repair_on(void) {
     if (on < 0) { const char *e = getenv("NVMTL_AIR_REPAIR"); on = !(e && !strcmp(e, "0")); }
     return on;
 }
-static int nvmtl_translate_repairing(const char *ll, uint8_t **out, size_t *len, char *err, size_t cap,
-                                     int (^run)(const char *, uint8_t **, size_t *, char *, size_t)) {
+/* ---- accurate math (nvmtl_air_math.h) ----
+ * The library's text gets Metal's precise functions when it is read (nvmtl_air_math_text), and a translation of a text that
+ * calls air.fma without fast-math flags has those instructions marked as they are. A marked module is this file's memory,
+ * not the translator's, so the one function that frees either keeps a list of its own. NVMTL_PRECISE_MATH=0 turns it off. */
+static int nvmtl_precise_math_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("NVMTL_PRECISE_MATH"); on = !(e && !strcmp(e, "0")); }
+    return on;
+}
+static NSString *nvmtl_air_math_text(NSString *ll) { return nvmtl_precise_math_on() ? nvmtl_air_math(ll) : ll; }
+static nvmtl_free_fn xlate_free_plain;
+static os_unfair_lock gOwnSpvLock = OS_UNFAIR_LOCK_INIT;
+static CFMutableSetRef gOwnSpv;
+static void nvmtl_xlate_free_either(uint8_t *p, size_t n) {
+    BOOL own = NO;
+    os_unfair_lock_lock(&gOwnSpvLock);
+    if (p && gOwnSpv && CFSetContainsValue(gOwnSpv, p)) { CFSetRemoveValue(gOwnSpv, p); own = YES; }
+    os_unfair_lock_unlock(&gOwnSpvLock);
+    if (own) free(p); else xlate_free_plain(p, n);
+}
+static void nvmtl_keep_fma(const char *ll, uint8_t **out, size_t *len) {
+    if (!nvmtl_precise_math_on() || !out || !*out || !xlate_free_plain || !nvmtl_air_exact_fma_wanted(ll)) return;
+    size_t n = 0; uint8_t *marked = nvmtl_spirv_exact_fma(*out, *len, &n); if (!marked) return;
+    os_unfair_lock_lock(&gOwnSpvLock);
+    if (!gOwnSpv) gOwnSpv = CFSetCreateMutable(NULL, 0, NULL);
+    CFSetAddValue(gOwnSpv, marked);
+    os_unfair_lock_unlock(&gOwnSpvLock);
+    xlate_free(*out, *len); *out = marked; *len = n;
+}
+
+static int nvmtl_translate_repairing_text(const char *ll, uint8_t **out, size_t *len, char *err, size_t cap,
+                                          int (^run)(const char *, uint8_t **, size_t *, char *, size_t)) {
     const int rc = run(ll, out, len, err, cap);
     if (!nvmtl_air_repair_on() || !ll || !xlate_free) return rc;
     if (rc == 0 && !strstr(ll, " = phi ptr addrspace(2) ")) return rc;
@@ -175,6 +205,12 @@ static int nvmtl_translate_repairing(const char *ll, uint8_t **out, size_t *len,
               (unsigned long)before, (unsigned long)after);
         return 0;
     }
+}
+static int nvmtl_translate_repairing(const char *ll, uint8_t **out, size_t *len, char *err, size_t cap,
+                                     int (^run)(const char *, uint8_t **, size_t *, char *, size_t)) {
+    const int rc = nvmtl_translate_repairing_text(ll, out, len, err, cap, run);
+    if (rc == 0) nvmtl_keep_fma(ll, out, len);
+    return rc;
 }
 static int nvmtl_xlate_repairing(const char *ll, const char *stage, uint8_t **out, size_t *len, char *err, size_t cap) {
     return nvmtl_translate_repairing(ll, out, len, err, cap, ^int(const char *t, uint8_t **o, size_t *n, char *e, size_t c) {
@@ -224,7 +260,8 @@ static int nvmtl_xlate_ready(void) {
         xlate_to_uniform = (nvmtl_to_uniform_fn)dlsym(h, "nvmtl_table_to_uniform");
         if (!xlate_to_uniform) nvlog("translate: no nvmtl_table_to_uniform in this translator - a module that address lowering refuses is refused outright while the table is Uniform");
         xlate_promote_uniform = (nvmtl_promote_uniform_fn)dlsym(h, "nvmtl_promote_gl_uniform");
-        xlate_free = (nvmtl_free_fn)dlsym(h, "nvmtl_translate_free");
+        xlate_free_plain = (nvmtl_free_fn)dlsym(h, "nvmtl_translate_free");
+        xlate_free = xlate_free_plain ? nvmtl_xlate_free_either : NULL;
         xlate_sampler = (nvmtl_sampler_fn)dlsym(h, "nvmtl_translate_samplers");
         xlate_tglen = (nvmtl_tglen_fn)dlsym(h, "nvmtl_translate_set_threadgroup_lengths");
         xlate_stagein = (nvmtl_stagein_fn)dlsym(h, "nvmtl_translate_set_kernel_stage_in");
@@ -651,6 +688,8 @@ uint32_t nvmtl_air_text_flags(NSString *ll) {
 /* The cache name of a shader whose reads the repair may change: entries an older plugin stored for it are not served, and
  * every other shader keeps its name, so nothing else is translated again. */
 static NSString *nvmtl_repair_cache_stage(NSString *ll, NSString *stage) {
+    // the entry is named after the library's own code, which accurate math does not change: say so in the stage
+    NSString *math = nvmtl_air_math_tag(ll); if (math) stage = [stage stringByAppendingFormat:@"-m%@", math];
     if (!nvmtl_air_repair_on() || !ll || !(nvmtl_air_text_flags(ll) & NVMTL_AIRF_SAMPLER_PHI)) return stage;
     return [stage stringByAppendingString:@".ar1"];
 }
@@ -1001,13 +1040,13 @@ static NSString *nvmtl_air_in_memory_unlocked(NSData *air) {
 static NSString *nvmtl_air_to_text(NSData *air) {
     NSString *cache = nvmtl_aircache_path(air);
     NSString *hit = [NSString stringWithContentsOfFile:cache encoding:NSUTF8StringEncoding error:nil];
-    if (hit.length) { gAirHit++; return nvmtl_air_text_made(hit); }
+    if (hit.length) { gAirHit++; return nvmtl_air_text_made(nvmtl_air_math_text(hit)); }
     gAirMiss++;
     NSString *memoryIR = nvmtl_air_in_memory(air);
     if (memoryIR.length) {
         NSString *text = [memoryIR copy], *file = [cache copy];
         nvmtl_cache_io(^{ if ([text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil]) gAirStored++; });
-        return nvmtl_air_text_made(memoryIR);
+        return nvmtl_air_text_made(nvmtl_air_math_text(memoryIR));
     }
 
     if (getenv("NVMTL_CANONICAL_POINTERS")) {
@@ -1030,7 +1069,7 @@ static NSString *nvmtl_air_to_text(NSData *air) {
         NSString *text = [ll copy], *file = [cache copy];
         nvmtl_cache_io(^{ if ([text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil]) gAirStored++; });
     }
-    return nvmtl_air_text_made(ll);
+    return nvmtl_air_text_made(nvmtl_air_math_text(ll));
 }
 
 static BOOL nvmtl_entry_of(NSString *ll, NSString **name, NSString **stage) {
