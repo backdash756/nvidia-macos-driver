@@ -24,7 +24,8 @@ int vp9dec_open(Vp9Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
     const NvU32 cls = rm_class(rm, RM_CLS_NVDEC);
     d->turing = cls == 0xc4b0;
     d->blackwell = nvdec_class_blackwell(cls);
-    d->gobY = gob_layout_for(cls, (unsigned)d->bps); d->gobC = gob_layout_for(cls, 2u * (unsigned)d->bps);
+    d->gobY = d->gobC = GOB_TURING;   // also on Blackwell (measured, nvdec_class.h)
+    if (d->blackwell && bit_depth > 8) { fprintf(stderr, "vp9dec: no %d-bit VP9 on this GPU's NVDEC (class 0x%x)\n", bit_depth, cls); return -1; }
     d->pitch = (size_t)d->maxW * (size_t)d->bps;
     for (int i = 0; i < 8; i++) d->ref[i] = -1;
     vp9_init(&d->st);
@@ -44,7 +45,8 @@ int vp9dec_open(Vp9Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
         { &d->setup, 0x2000 }, { &d->bs, bsCap }, { &d->probs, sizeof(nvdec_vp9EntropyProbs_t) },
         { &d->counts, sizeof(nvdec_vp9EntropyCounts_t) }, { &d->seg[0], sbs * GIP_ASIC_VP9_CTB_SEG_SIZE },
         { &d->seg[1], sbs * GIP_ASIC_VP9_CTB_SEG_SIZE }, { &d->tiles, 0x1000 }, { &d->colmv[0], sbs * 1024 },
-        { &d->colmv[1], sbs * 1024 }, { &d->filter, flt }, { &d->intra, (size_t)d->maxW * 8 * (size_t)d->bps }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
+        { &d->colmv[1], sbs * 1024 }, { &d->filter, flt }, { &d->intra, (size_t)d->maxW * 8 * (size_t)d->bps }, { &d->lines, d->blackwell ? NVDEC_BLACKWELL_LINE_BUF_SIZE(d->maxW) : 0x1000 },
+        { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
     for (size_t i = 0; i < sizeof b / sizeof b[0]; i++) {
         if (rm_mem_alloc(rm, b[i].m, (b[i].size + 0xfff) & ~(size_t)0xfff, 0x1000, true, true, true)) { fprintf(stderr, "vp9dec: alloc failed\n"); return -1; }
         memset(b[i].m->cpu, 0, b[i].m->size);
@@ -61,7 +63,7 @@ void vp9dec_close(Vp9Dec *d)
 {
     chan_destroy(&d->chan);
     RmMem *m[] = { &d->setup, &d->bs, &d->probs, &d->counts, &d->seg[0], &d->seg[1], &d->tiles, &d->colmv[0], &d->colmv[1],
-                   &d->filter, &d->intra, &d->status, &d->sem };
+                   &d->filter, &d->intra, &d->lines, &d->status, &d->sem };
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) rm_mem_free(d->rm, m[i]);
     for (int i = 0; i < VP9_SURFACES; i++) { rm_mem_free(d->rm, &d->luma[i]); rm_mem_free(d->rm, &d->chroma[i]); }
 }
@@ -311,6 +313,7 @@ int vp9dec_frame(Vp9Dec *d, const uint8_t *buf, size_t n)
     // sends none (docs/traces/vp9dec-gtx1650-linux); given one, that engine used the buffer as 32 bytes per superblock, decoded
     // frames that keep the segmentation map as if segmentation were off and faulted when the buffer was smaller than that
     if (!d->turing) chan_mthd(c, 0, NVC9B0_SET_INTRA_TOP_BUF_OFFSET, 1, hi(d->intra.gpu));
+    if (d->blackwell) chan_mthd(c, 0, NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, 1, hi(d->lines.gpu));
     const int sfc[4] = { rs[0], rs[1], rs[2], surf };          // VP9_LAST/GOLDEN/ALTREF/CURR_FRAME_SFC
     for (int i = 0; i < 4; i++) {
         chan_mthd(c, 0, NVC9B0_SET_PICTURE_LUMA_OFFSET0 + 4 * (NvU32)i, 1, hi(d->luma[sfc[i]].gpu));

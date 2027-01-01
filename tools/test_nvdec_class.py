@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """#630: which NVDEC classes the AV1 and VP9 decoders accept (vendor/nvenc/src/nvdec_class.h, host build), and that the
-Blackwell path is opt-in and reads planes in Blackwell's layout. What only a card can prove is listed at the end."""
+Blackwell path is opt-in. What was measured on a card is listed at the end."""
 import pathlib, subprocess, tempfile, sys
 root = pathlib.Path(__file__).resolve().parents[1]; V = root / 'vendor/nvenc'
 F = []
@@ -28,17 +28,19 @@ with tempfile.TemporaryDirectory() as d:
     arm("class gate: GA10x and Ada yes; Turing and GA100 never; Blackwell only with the opt-in; class 0 never", o.returncode==0 and 'class gate ok' in o.stdout)
 av1=(V/'src/av1dec.c').read_text(); vp9=(V/'src/vp9dec.c').read_text(); reg=(V/'vt/nvencvt_dec.c').read_text()
 arm("AV1 open uses the shared gate and the env opt-in", 'nvdec_class_av1(cls, nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC")))' in av1 and 'cls != 0xc7b0 && cls != 0xc9b0' not in av1)
-arm("AV1 and VP9 read Blackwell planes with gob_untile_plane, the older classes keep nvenc_in_untile_plane",
-    all(s.count('gob_untile_plane(d->gobY') == 1 and s.count('nvenc_in_untile_plane(y') == 1 for s in (av1, vp9)))
-arm("the gob layout comes from the class and the element size (1 or 2 bytes luma, twice that for chroma)",
-    all('gob_layout_for(cls, (unsigned)d->bps)' in s and 'gob_layout_for(cls, 2u * (unsigned)d->bps)' in s for s in (av1, vp9)))
-arm("registration: Blackwell stays H.264-only unless NVENCVT_BLACKWELL_AV1DEC is set, and then adds AV1 and VP9 only",
-    'const bool h264Only = gNvencvtGpu == 4;' in reg and '(!h264Only || blackwellAv1) && !getenv("NVENCVT_NO_VP9DEC")' in reg
-    and 'nvdec_class_av1(nvcls, blackwellAv1)' in reg)
+arm("AV1 and VP9 planes are read in Turing's layout on every class (measured on GB203), with the layout kept in the session",
+    all(s.count('d->gobY = d->gobC = GOB_TURING;') == 1 and 'gob_layout_for' not in s and s.count('gob_untile_plane(d->gobY') == 1 for s in (av1, vp9)))
+arm("H.264 keeps Blackwell's layout", 'gob_layout_for(rm_class(rm, RM_CLS_NVDEC), 1)' in (V/'src/dec.c').read_text())
+arm("Blackwell alone gets the line buffer the public headers do not know, freed with the others",
+    'if (d->blackwell) chan_mthd(c, 0, NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, 1, hi(d->lines.gpu));' in vp9 and 'if (d->blackwell) BUF(NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET' in av1
+    and all(s.count('&d->lines') == 2 for s in (av1, vp9)) and '#define NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET 0x000004dcu' in (V/'src/nvdec_class.h').read_text())
+arm("Blackwell refuses 10-bit VP9 before it opens a channel", 0 < vp9.index('if (d->blackwell && bit_depth > 8)') < vp9.index('chan_create('))
+arm("an AV1 error on Blackwell is reported, not hidden behind the previous picture", 'if (d->blackwell && st->error_status)' in av1)
+arm("registration: Blackwell stays H.264-only; VP9 and AV1 each have a switch, also in the plugin's own registration",
+    'const bool h264Only = gNvencvtGpu == 4 || avcOnly;' in reg and '(!h264Only || blackwellVp9) && !getenv("NVENCVT_NO_VP9DEC")' in reg
+    and 'if (avcOnly && !blackwellVp9) {' in reg and 'nvdec_class_av1(nvcls, blackwellAv1)' in reg
+    and 'nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"))' in reg)
 arm("NEG: HEVC, MPEG and the other codecs are still gated by h264Only", reg.count('!h264Only') >= 3)
-print("""NOT PROVEN offline (needs an RTX 50 card): (1) that class 0xcfb0 accepts the c9b0 method offsets the AV1 and VP9 setups
-write (no public header lists 0xcfb0 methods; vendor/nvenc/vt/nvencvt_dec.c:977); (2) that the picture-setup structs of
-nvdec_drv.h match the Blackwell firmware for AV1 and VP9; (3) that Blackwell's decoded planes are the Blackwell8/16 GOB
-layouts blocklinear.c models (modelled from Mesa NIL, tested only against the model); (4) that the film-grain, filter and
-intra buffers the Ada setup sizes are large enough for Blackwell.""")
+print("""Measured on an RTX 5080: VP9 8-bit bit-exact (see nvdec_class.h). OPEN: AV1 pictures with references wider than about 512
+pixels, 10-bit VP9.""")
 print("FAILED" if F else "all ok"); sys.exit(1 if F else 0)

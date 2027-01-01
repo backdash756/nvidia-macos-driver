@@ -978,10 +978,11 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     // Blackwell (4): H.264 alone. Its channel and NVDEC classes and the layout of its decoded planes are public
     // (open-gpu-kernel-modules, Mesa NIL) and the H.264 picture setup is nvdec_drv.h's, but no public header lists the
     // methods of class 0xcfb0, and the other codecs' decoders here untile every plane as Turing's.
-    // NVENCVT_BLACKWELL_AV1DEC=1 lets Blackwell register the AV1 and VP9 decoders too: opt-in, because no public header lists
-    // the methods of class 0xcfb0 and these two decoders have not run on a card yet
+    // NVENCVT_BLACKWELL_VP9DEC=1 lets Blackwell register the VP9 decoder too (8-bit, measured on an RTX 5080: nvdec_class.h),
+    // in the plugin's own registration (avcOnly) as well. NVENCVT_BLACKWELL_AV1DEC=1 adds AV1, which fails on most streams.
     const bool blackwellAv1 = nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC"));
-    const bool h264Only = gNvencvtGpu == 4;   // the other codecs stay out: they untile every plane as Turing's
+    const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));
+    const bool h264Only = gNvencvtGpu == 4 || avcOnly;   // the other codecs stay out: they untile every plane as Turing's
     typedef OSStatus (*RegFn)(FourCharCode, CFDictionaryRef, void *);
     RegFn reg = (RegFn)dlsym(RTLD_DEFAULT, "VTRegisterVideoDecoderWithInfo");
     if (!reg) { DLOG("VTRegisterVideoDecoderWithInfo not found"); return kVTCouldNotFindVideoDecoderErr; }
@@ -995,7 +996,7 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     if (!av1Vp9Only && !getenv("NVENCVT_NO_HEV1")) { OSStatus s3 = reg(CODEC_AVC3, info, (void *)NVDecVT_CreateInstance); DLOG("registered %s for avc3 -> %d", DECODER_ID, (int)s3); }
     CFRelease(info);
     DLOG("registered %s -> %d (rating %d)", DECODER_ID, (int)st, rating);
-    if (avcOnly) {
+    if (avcOnly && !blackwellVp9) {
         CFRelease(nr);
         return st;
     }
@@ -1007,7 +1008,7 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
         CFRelease(ih);
         DLOG("registered %s -> %d (rating %d)", DECODER_ID_HEVC, (int)sh, rating);
     }
-    if ((!h264Only || blackwellAv1) && !getenv("NVENCVT_NO_VP9DEC")) {
+    if ((!h264Only || blackwellVp9) && !getenv("NVENCVT_NO_VP9DEC")) {
         const void *v9[] = { CFSTR(DECODER_ID_VP9), CFSTR("NVDEC - VP9 - mickys/nvenc"), nr, kCFBooleanTrue };
         CFDictionaryRef i9 = CFDictionaryCreate(NULL, k, v9, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         OSStatus s9 = reg(CODEC_VP9, i9, (void *)NVDecVT_CreateInstance);
@@ -1024,7 +1025,7 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     // a decoder that registers on a card without AV1 would take the session away from Apple's own decoder and then fail.
     // Ada's and Turing's class is known from the card (the PCI device ID), so RM is asked only for GA10x and for cards the
     // registry does not name - and RM answering 0 (no driver) means no AV1 decoder at all.
-    const NvU32 nvcls = gNvencvtGpu == 1 ? 0xc9b0 : gNvencvtGpu == 2 || gNvencvtGpu == 5 ? 0xc4b0 : gNvencvtGpu == 4 ? 0xcfb0 : nvdec_class();
+    const NvU32 nvcls = gNvencvtGpu == 1 ? 0xc9b0 : gNvencvtGpu == 2 || gNvencvtGpu == 5 ? 0xc4b0 : gNvencvtGpu == 4 || avcOnly ? 0xcfb0 : nvdec_class();
     const bool hasAv1 = nvdec_class_av1(nvcls, blackwellAv1);
     DLOG("NVDEC class 0x%x%s", nvcls, hasAv1 ? " (AV1)" : " (no AV1)");
     if (!getenv("NVENCVT_NO_AV1DEC") && hasAv1) {   // AV1 likewise (NVENCVT_NO_AV1DEC=1 leaves it out)

@@ -32,7 +32,7 @@ int av1dec_open(Av1Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
     if (!nvdec_class_av1(cls, nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC")))) { fprintf(stderr, "av1dec: this GPU's NVDEC (class 0x%x) has no AV1\n", cls); return -1; }
     d->bit_depth = bit_depth; d->bps = bit_depth > 8 ? 2 : 1;
     d->blackwell = nvdec_class_blackwell(cls);
-    d->gobY = gob_layout_for(cls, (unsigned)d->bps); d->gobC = gob_layout_for(cls, 2u * (unsigned)d->bps);
+    d->gobY = d->gobC = GOB_TURING;   // also on Blackwell (measured, nvdec_class.h)
     d->pitch = (size_t)d->maxW * (size_t)d->bps;
     for (int i = 0; i < 8; i++) d->ref[i] = -1;
     for (int i = 0; i < AV1_SURFACES; i++) d->twin[i] = -1;
@@ -54,7 +54,7 @@ int av1dec_open(Av1Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
         { &d->setup, 0x2000 }, { &d->bs, bsCap }, { &d->cdf_def, d->cdf_size + 4096 }, { &d->cdf_out, d->cdf_size + 4096 },
         { &d->tileinfo, AV1_TILEINFO_BUF_SIZE }, { &d->tilestream, AV1_TILESTREAMINFO_BUF_SIZE }, { &d->filter, flt },
         { &d->intra, AV1_INTRA_TOP_BUF_SIZE * (size_t)d->bps }, { &d->gm, AV1_GLOBAL_MOTION_BUF_SIZE }, { &d->fg, AV1_FGS_BUF_SIZE },
-        { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
+        { &d->lines, d->blackwell ? NVDEC_BLACKWELL_LINE_BUF_SIZE(W) : 0x1000 }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
     for (size_t i = 0; i < sizeof b / sizeof b[0]; i++) if (alloc(rm, b[i].m, b[i].size)) { fprintf(stderr, "av1dec: alloc failed\n"); return -1; }
     for (int i = 0; i < 8; i++) if (alloc(rm, &d->cdf[i], d->cdf_size + 4096)) return -1;
     if (alloc(rm, &d->zseg, AV1_SEGMENT_ID_BUF_SIZE(W, H))) return -1;
@@ -71,7 +71,7 @@ int av1dec_open(Av1Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
 void av1dec_close(Av1Dec *d)
 {
     chan_destroy(&d->chan);
-    RmMem *m[] = { &d->setup, &d->bs, &d->cdf_def, &d->cdf_out, &d->tileinfo, &d->tilestream, &d->filter, &d->intra, &d->gm, &d->fg, &d->status, &d->sem };
+    RmMem *m[] = { &d->setup, &d->bs, &d->cdf_def, &d->cdf_out, &d->tileinfo, &d->tilestream, &d->filter, &d->intra, &d->gm, &d->fg, &d->lines, &d->status, &d->sem };
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) rm_mem_free(d->rm, m[i]);
     for (int i = 0; i < 8; i++) rm_mem_free(d->rm, &d->cdf[i]);
     rm_mem_free(d->rm, &d->zseg);
@@ -526,6 +526,7 @@ static int decode_frame(Av1Dec *d)
     BUF(NVC9B0_SET_TILE_SIZE_BUF_OFFSET, d->tileinfo.gpu);
     BUF(NVC9B0_SET_FILTER_BUFFER_OFFSET, d->filter.gpu);
     BUF(NVC9B0_SET_INTRA_TOP_BUF_OFFSET, d->intra.gpu);
+    if (d->blackwell) BUF(NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, d->lines.gpu);
     BUF(NVC9B0_AV1_SET_PROB_TAB_READ_BUF_OFFSET, cdf_in->gpu);
     BUF(NVC9B0_AV1_SET_PROB_TAB_WRITE_BUF_OFFSET, d->cdf_out.gpu);
     BUF(NVC9B0_AV1_SET_SEGMENT_READ_BUF_OFFSET, segRead >= 0 ? d->seg[segRead].gpu : d->zseg.gpu);
@@ -564,6 +565,8 @@ static int decode_frame(Av1Dec *d)
         printf("  av1dec: surf %2d type %d%s %dx%d q %d tiles %d -> status 0x%x, ok %u, err %u, %.2f ms\n", surf, f->frame_type,
                f->show_frame ? "" : " (hidden)", f->upscaled_width, f->frame_height, f->base_q_idx, d->ntiles, st->error_status,
                st->mbs_correctly_decoded, st->mbs_in_error, d->engine_ms);
+    // the engine hides an error behind the previous picture: on Blackwell, where errors are the rule, say so instead
+    if (d->blackwell && st->error_status) { fprintf(stderr, "av1dec: decode error 0x%x\n", st->error_status); return -1; }
     // reference update (7.20): the surface and the CDFs to save (written by the engine unless frame-end update is off)
     for (int i = 0; i < 8; i++) if (f->refresh_frame_flags & (1 << i)) {
         d->ref[i] = surf;

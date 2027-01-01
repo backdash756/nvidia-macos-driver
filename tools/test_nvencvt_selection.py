@@ -145,8 +145,12 @@ dec = (root / 'vendor/nvenc/vt/nvencvt_dec.c').read_text()
 check('the H.264 entry uses the AVC registration and returns before all other codec registrations',
       'NVDecVT_RegisterH264(int rating)\n{\n    return nvdecvt_register(rating, true);' in dec
       and dec.index('DLOG("registered %s -> %d (rating %d)", DECODER_ID')
-          < dec.index('if (avcOnly) {')
+          < dec.index('if (avcOnly && !blackwellVp9) {')
           < dec.index('if (NV_HEVC_HDR && !av1Vp9Only'))
+check('only the VP9 or AV1 switch lets the H.264 entry go on, and then HEVC and MPEG still stay out',
+      'const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));' in dec
+      and 'const bool h264Only = gNvencvtGpu == 4 || avcOnly;' in dec
+      and 'if (NV_HEVC_HDR && !av1Vp9Only && !h264Only &&' in dec and 'if (!av1Vp9Only && !h264Only && !getenv("NVENCVT_NO_MPEG2DEC"))' in dec)
 check('the decode service asks for libnvencvt after the built-in decoders',
       svc is not None and 'nvmtl_nvencvt_register(true)' in svc
       and svc.index('nvmtl_nvdec_hevc_register()') < svc.index('nvmtl_nvencvt_register(true)'))
