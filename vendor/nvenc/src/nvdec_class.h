@@ -45,6 +45,8 @@
 static inline int nvdec_class_blackwell(unsigned cls) { return cls == NVDEC_CLASS_BLACKWELL; }
 // NVENCVT_BLACKWELL_AV1DEC: on for any value except unset, empty and "0" (it was on for "0" too, so =0 could not turn it off)
 static inline int nvdec_blackwell_optin(const char *v) { return v && v[0] && !(v[0] == '0' && !v[1]); }
+// NVENCVT_BLACKWELL_HEVCDEC: the other way round, on unless it is "0"
+static inline int nvdec_blackwell_unless_off(const char *v) { return !(v && v[0] == '0' && !v[1]); }
 // does this NVDEC class decode AV1 (and, with it, run the VP9 setup this library has)
 static inline int nvdec_class_av1(unsigned cls, int blackwellOptIn)
 {

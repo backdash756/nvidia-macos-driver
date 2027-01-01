@@ -147,11 +147,11 @@ check('the H.264 entry uses the AVC registration and returns before all other co
       and dec.index('DLOG("registered %s -> %d (rating %d)", DECODER_ID')
           < dec.index('if (avcOnly && !blackwellVp9 && !blackwellHevc) {')
           < dec.index('if (NV_HEVC_HDR && !av1Vp9Only'))
-check('only the VP9, AV1 or HEVC switch lets the H.264 entry go on; HEVC needs its own, and MPEG stays out',
+check('VP9 and AV1 need their switch in the H.264 entry; HEVC 4:2:2 / 4:4:4 is on there and has one to leave it out; MPEG stays out',
       'const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));' in dec
       and 'const bool h264Only = gNvencvtGpu == 4 || avcOnly;' in dec
       and 'if (NV_HEVC_HDR && !av1Vp9Only && (!h264Only || blackwellHevc) &&' in dec
-      and 'blackwellHevc = gHevcRext = (gNvencvtGpu == 4 || avcOnly) && nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_HEVCDEC"));' in dec and 'if (!av1Vp9Only && !h264Only && !getenv("NVENCVT_NO_MPEG2DEC"))' in dec)
+      and 'blackwellHevc = gHevcRext = avcOnly ? nvdec_blackwell_unless_off(hevcSwitch)' in dec and 'if (!av1Vp9Only && !h264Only && !getenv("NVENCVT_NO_MPEG2DEC"))' in dec)
 check('the decode service asks for libnvencvt after the built-in decoders',
       svc is not None and 'nvmtl_nvencvt_register(true)' in svc
       and svc.index('nvmtl_nvdec_hevc_register()') < svc.index('nvmtl_nvencvt_register(true)'))

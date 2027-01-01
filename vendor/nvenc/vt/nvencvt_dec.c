@@ -337,12 +337,13 @@ static OSStatus start_hevc(DState *s, VTVideoDecoderSession session, CMVideoForm
     if (st || !count) { DLOG("startSession: no HEVC parameter sets (%d)", (int)st); return kVTVideoDecoderBadDataErr; }
     s->nalLen = nalLen;
     HevcParams *pp = calloc(1, sizeof *pp); if (!pp) return kVTVideoDecoderMalfunctionErr;
-    unsigned W = 0, H = 0; int depth = 0, cdepth = 0, cf = -1, cw = 0, ch = 0; bool full = false;
+    unsigned W = 0, H = 0; int depth = 0, cdepth = 0, cf = -1, cw = 0, ch = 0; bool full = false; const char *unmeasured = NULL;
     for (size_t i = 0; i < count; i++) {
         const uint8_t *ps; size_t n;
         if (NV13(CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(fmt, i, &ps, &n, NULL, NULL), 1) || n < 2 || ((ps[0] >> 1) & 63) != HEVC_NAL_SPS) continue;
         const int id = hevc_parse_sps(pp, ps, n); if (id < 0) continue;
         const HevcSps *sp = &pp->sps[id];
+        if (gHevcRext && !unmeasured) unmeasured = hevc_blackwell_unmeasured(sp);
         if ((unsigned)sp->width > W) W = (unsigned)sp->width;
         if ((unsigned)sp->height > H) H = (unsigned)sp->height;
         if (cf < 0) {
@@ -351,9 +352,9 @@ static OSStatus start_hevc(DState *s, VTVideoDecoderSession session, CMVideoForm
         }
     }
     free(pp);
-    // on Blackwell 4:2:2 and 4:4:4 alone: the regular decoder keeps Main and Main 10
-    const bool ok = cf >= 0 && (cf == 3 || cf == (gHevcRext ? 2 : 1)) && (depth == 8 || depth == 10) && cdepth == depth && W <= 8192 && H <= 8192;
-    DLOG("startSession: HEVC %dx%d (coded %ux%u), %d-bit, chroma %d, %s range%s", cw, ch, W, H, depth, cf, full ? "full" : "video", ok ? "" : " - NOT SUPPORTED");
+    // on Blackwell 4:2:2 and 4:4:4 alone, and of them what was measured: the regular decoder keeps Main and Main 10, Apple's the rest
+    const bool ok = cf >= 0 && !unmeasured && (cf == 3 || cf == (gHevcRext ? 2 : 1)) && (depth == 8 || depth == 10) && cdepth == depth && W <= 8192 && H <= 8192;
+    DLOG("startSession: HEVC %dx%d (coded %ux%u), %d-bit, chroma %d, %s range%s%s", cw, ch, W, H, depth, cf, full ? "full" : "video", ok ? "" : " - NOT SUPPORTED: ", ok ? "" : unmeasured ? unmeasured : "format");
     if (!ok) return kVTVideoDecoderUnsupportedDataFormatErr;
     s->w = cw; s->h = ch;
     if (!(s->hevc = calloc(1, sizeof *s->hevc)) || rm_open(&s->rm) || rm_va_init(&s->rm) || hevcdec_open(s->hevc, &s->rm, W, H, depth, cf)) {
@@ -730,8 +731,10 @@ static OSStatus decode_hevc(DState *s, VTVideoDecoderFrame frame, const uint8_t 
 {
     HevcDec *d = s->hevc; int r = 0; OSStatus res = noErr;
     size_t pos = 0; const uint8_t *nal; size_t n;
+    d->damaged = false;
     while (r >= 0 && hevc_next_lenpfx(p, len, s->nalLen, &pos, &nal, &n)) { int q = hevcdec_nal(d, nal, n); if (q) r = q; }
     if (r >= 0) { int q = hevcdec_flush(d); if (q) r = q; }
+    if (d->blackwell && r <= 0 && d->damaged) { d->auSlices = 0; d->auN = 0; r = hevcdec_repeat(d); }
     if (r < 0) res = kVTVideoDecoderBadDataErr;
     OutJob j = { .frame = frame, .surf = -1, .rel = -1 }; bool out = false;
     if (!res && r == 1) {
@@ -997,9 +1000,12 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     // in the plugin's own registration (avcOnly) as well. NVENCVT_BLACKWELL_AV1DEC=1 adds AV1 (8 and 10 bits, measured likewise).
     const bool blackwellAv1 = nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC"));
     const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));
-    // NVENCVT_BLACKWELL_HEVCDEC=1 adds HEVC 4:2:2 and 4:4:4 (8 and 10 bits), below NullMoth's own HEVC decoder, which refuses them: without
-    // it Apple's software decoder gets them.
-    const bool blackwellHevc = gHevcRext = (gNvencvtGpu == 4 || avcOnly) && nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_HEVCDEC"));
+    // HEVC 4:2:2 and 4:4:4 (8 and 10 bits) too, below NullMoth's own HEVC decoder, which refuses them: without it Apple's software decoder
+    // gets them. On in the plugin's own registration (avcOnly: the GB203 this was measured on), NVENCVT_BLACKWELL_HEVCDEC=0 or
+    // NVMTL_NO_NVDEC_HEVC leaves it out; when the whole library registers on Blackwell, NVENCVT_BLACKWELL_HEVCDEC=1 asks for it.
+    const char *hevcSwitch = getenv("NVENCVT_BLACKWELL_HEVCDEC");
+    const bool blackwellHevc = gHevcRext = avcOnly ? nvdec_blackwell_unless_off(hevcSwitch) && !getenv("NVMTL_NO_NVDEC_HEVC")
+                                                   : gNvencvtGpu == 4 && nvdec_blackwell_optin(hevcSwitch);
     const bool h264Only = gNvencvtGpu == 4 || avcOnly;   // the other codecs stay out: they untile every plane as Turing's
     typedef OSStatus (*RegFn)(FourCharCode, CFDictionaryRef, void *);
     RegFn reg = (RegFn)dlsym(RTLD_DEFAULT, "VTRegisterVideoDecoderWithInfo");
@@ -1031,7 +1037,8 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
         const void *vh[] = { CFSTR(DECODER_ID_HEVC), CFSTR("NVDEC - HEVC - mickys/nvenc"), nh, kCFBooleanTrue };
         CFDictionaryRef ih = CFDictionaryCreate(NULL, k, vh, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         OSStatus sh = reg(kCMVideoCodecType_HEVC, ih, (void *)NVDecVT_CreateInstance);
-        if (!getenv("NVENCVT_NO_HEV1")) { OSStatus s1 = reg(CODEC_HEV1, ih, (void *)NVDecVT_CreateInstance); DLOG("registered %s for hev1 -> %d", DECODER_ID_HEVC, (int)s1); }
+        // not for hev1 on Blackwell: nothing else is registered for it, and it would promise Main and Main 10, which this one leaves alone
+        if (!blackwellHevc && !getenv("NVENCVT_NO_HEV1")) { OSStatus s1 = reg(CODEC_HEV1, ih, (void *)NVDecVT_CreateInstance); DLOG("registered %s for hev1 -> %d", DECODER_ID_HEVC, (int)s1); }
         CFRelease(ih); CFRelease(nh);
         DLOG("registered %s -> %d (rating %d)", DECODER_ID_HEVC, (int)sh, below);
     }

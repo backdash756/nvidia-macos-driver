@@ -26,6 +26,8 @@ typedef struct {
     bool first_pic, after_eos, skip_rasl;
     NvU32 semval;
     bool verbose;
+    int last_surf, bad_run;         // Blackwell: the newest picture (-1: none), and how many in a row ended with an error
+    bool damaged;                   // the last failure was the stream's (a slice header that does not parse, a picture whose start is gone)
     bool blackwell;                 // NVDEC 0xcfb0: nvdec_class.h
     bool turing;                    // NVDEC 0xc4b0 (GTX 1650): no SET_INTRA_TOP_BUF_OFFSET
     // the picture just decoded
@@ -46,6 +48,8 @@ void hevcdec_close(HevcDec *d);
 // this NAL; its surface in cur_surf, held until hevcdec_release), 0 if not, -1 on error. hevcdec_flush decodes the last.
 int  hevcdec_nal(HevcDec *d, const uint8_t *nal, size_t len);
 int  hevcdec_flush(HevcDec *d);
+// The newest picture once more, for one the stream's damage took (d->damaged): 1 with its copy in cur_surf, -1 if there is none
+int  hevcdec_repeat(HevcDec *d);
 void hevcdec_release(HevcDec *d, int surf);
 // Copy a decoded surface out: I420 / I444 cropped (16-bit little-endian samples above 8 bits), or biplanar (NV12 / P010,
 // 4:2:2 like NV16, 4:4:4 like NV24) w x h from (x0, y0) (the conformance window's left / top crop).

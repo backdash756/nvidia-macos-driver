@@ -282,7 +282,7 @@ int hevc_parse_sps(HevcParams *p, const uint8_t *nal, size_t len)
     bool ext_data = false;                                     // extensions we don't read: end_bit unknown
     if (u1(&r)) {                                              // sps_extension_present_flag
         const int range = (int)u1(&r), multilayer = (int)u1(&r), ext3d = (int)u1(&r), scc = (int)u1(&r), ext4 = (int)u(&r, 4);
-        ext_data = ext3d || scc || ext4;
+        ext_data = ext3d || scc || ext4; s.unread_extension = ext_data;
         if (range) {
             s.transform_skip_rotation_enabled = (int)u1(&r); s.transform_skip_context_enabled = (int)u1(&r);
             s.implicit_rdpcm_enabled = (int)u1(&r); s.explicit_rdpcm_enabled = (int)u1(&r);
@@ -296,6 +296,17 @@ int hevc_parse_sps(HevcParams *p, const uint8_t *nal, size_t len)
     s.end_bit = ext_data ? 0 : (int)r.bit; s.valid = true;
     p->sps[s.sps_id] = s;
     return s.sps_id;
+}
+
+const char *hevc_blackwell_unmeasured(const HevcSps *sps)
+{
+    if (sps->chroma_format_idc != 2 && sps->chroma_format_idc != 3) return "the chroma format";
+    if (sps->separate_colour_plane_flag) return "separate colour planes";
+    if ((sps->bit_depth_luma != 8 && sps->bit_depth_luma != 10) || sps->bit_depth_chroma != sps->bit_depth_luma) return "the bit depth";
+    if (sps->width < 64 || sps->height < 64 || sps->width > 8192 || sps->height > 8192) return "the picture size";
+    if (sps->extended_precision_processing || sps->cabac_bypass_alignment_enabled) return "the 16-bit profiles' tools";
+    if (sps->unread_extension || sps->general_profile_idc > 4) return "a later extension";   // 5 and up: high throughput, 3D, screen content, scalable
+    return NULL;
 }
 
 // ---- PPS (7.3.2.3) ----

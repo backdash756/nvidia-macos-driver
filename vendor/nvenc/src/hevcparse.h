@@ -42,6 +42,7 @@ typedef struct {
     int transform_skip_rotation_enabled, transform_skip_context_enabled, implicit_rdpcm_enabled, explicit_rdpcm_enabled;
     int extended_precision_processing, intra_smoothing_disabled, high_precision_offsets_enabled, persistent_rice_adaptation_enabled;
     int cabac_bypass_alignment_enabled;
+    int unread_extension;                           // a 3D, screen content or later extension is present (palette mode, for one, needs it)
     int end_bit;                                    // RBSP bits up to rbsp_trailing_bits() (0: unknown, extension data follows)
 } HevcSps;
 
@@ -95,6 +96,8 @@ bool hevc_next_lenpfx(const uint8_t *buf, size_t n, int nal_len, size_t *pos, co
 int  hevc_parse_sps(HevcParams *p, const uint8_t *nal, size_t len);
 int  hevc_parse_pps(HevcParams *p, const uint8_t *nal, size_t len);
 int  hevc_parse_slice_header(const HevcParams *p, const uint8_t *nal, size_t len, HevcSlice *s);
+// Blackwell: what of 4:2:2 and 4:4:4 was not measured there and is refused, so that VideoToolbox goes on to Apple's decoder as before (NULL: nothing)
+const char *hevc_blackwell_unmeasured(const HevcSps *sps);
 // Tile column widths / row heights in CTBs (uniform spacing is derived from the SPS)
 void hevc_tiles(const HevcSps *sps, const HevcPps *pps, int *cols, int *rows);
 static inline bool hevc_is_irap(int t) { return t >= HEVC_NAL_BLA_W_LP && t <= HEVC_NAL_RSV_IRAP_23; }

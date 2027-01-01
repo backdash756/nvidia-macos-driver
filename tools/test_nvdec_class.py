@@ -11,6 +11,7 @@ t = r'''
 #include <assert.h>
 #include <stdio.h>
 #include "nvdec_class.h"
+#include "hevcparse.h"
 int main(void) {
     assert(nvdec_class_av1(0xc7b0, 0) && nvdec_class_av1(0xc9b0, 0));          // GA10x and Ada: always
     assert(!nvdec_class_av1(0xc4b0, 0) && !nvdec_class_av1(0xc4b0, 1));        // Turing: never
@@ -19,11 +20,18 @@ int main(void) {
     assert(nvdec_class_av1(0xcfb0, 1));                                        // Blackwell: with the opt-in
     assert(!nvdec_class_av1(0, 1));                                            // no class (RM answered 0): none
     assert(nvdec_class_blackwell(0xcfb0) && !nvdec_class_blackwell(0xc9b0));
+    assert(nvdec_blackwell_unless_off(0) && nvdec_blackwell_unless_off("") && nvdec_blackwell_unless_off("1") && !nvdec_blackwell_unless_off("0"));
+    HevcSps s = { .chroma_format_idc = 2, .bit_depth_luma = 10, .bit_depth_chroma = 10, .width = 64, .height = 8192, .general_profile_idc = 4 }, q;
+    assert(!hevc_blackwell_unmeasured(&s));                                    // what was measured is taken, anything else refused
+#define REFUSED(f, v) (q = s, q.f = (v), hevc_blackwell_unmeasured(&q) != NULL)
+    assert(REFUSED(chroma_format_idc, 0) && REFUSED(chroma_format_idc, 1) && !REFUSED(chroma_format_idc, 3) && REFUSED(separate_colour_plane_flag, 1));
+    assert(REFUSED(bit_depth_luma, 12) && REFUSED(bit_depth_chroma, 8) && REFUSED(width, 56) && REFUSED(height, 8200));
+    assert(REFUSED(extended_precision_processing, 1) && REFUSED(cabac_bypass_alignment_enabled, 1) && REFUSED(unread_extension, 1) && REFUSED(general_profile_idc, 9));
     puts("class gate ok"); return 0;
 }'''
 with tempfile.TemporaryDirectory() as d:
     d = pathlib.Path(d); (d/'t.c').write_text(t)
-    subprocess.run(['clang','-std=c11','-Wall','-Werror',f'-I{V}/src',str(d/'t.c'),'-o',str(d/'t')],check=True)
+    subprocess.run(['clang','-std=c11','-Wall','-Werror',f'-I{V}/src',str(d/'t.c'),str(V/'src/hevcparse.c'),'-o',str(d/'t')],check=True)
     o = subprocess.run([str(d/'t')],capture_output=True,text=True)
     arm("class gate: GA10x and Ada yes; Turing and GA100 never; Blackwell only with the opt-in; class 0 never", o.returncode==0 and 'class gate ok' in o.stdout)
 av1=(V/'src/av1dec.c').read_text(); vp9=(V/'src/vp9dec.c').read_text(); reg=(V/'vt/nvencvt_dec.c').read_text()
@@ -56,8 +64,9 @@ arm("registration: Blackwell stays H.264-only; VP9, AV1 and HEVC each have a swi
     and 'if (avcOnly && !blackwellVp9 && !blackwellHevc) {' in reg and 'nvdec_class_av1(nvcls, blackwellAv1)' in reg
     and 'nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"))' in reg)
 hevc=(V/'src/hevcdec.c').read_text(); vt=(V/'vt/nvencvt_dec.c').read_text()
-arm("HEVC on Blackwell: 4:2:2 and 4:4:4 alone, 8 and 10 bits, below the regular decoder (1000), behind its switch",
-    "gHevcRext = (gNvencvtGpu == 4 || avcOnly) && nvdec_blackwell_optin(getenv(\"NVENCVT_BLACKWELL_HEVCDEC\"));" in reg and
+arm("HEVC on Blackwell: 4:2:2 and 4:4:4 alone, 8 and 10 bits, below the regular decoder (1000); on in the plugin's own registration, with a switch",
+    "gHevcRext = avcOnly ? nvdec_blackwell_unless_off(hevcSwitch) && !getenv(\"NVMTL_NO_NVDEC_HEVC\")" in reg and
+    ": gNvencvtGpu == 4 && nvdec_blackwell_optin(hevcSwitch);" in reg and "if (!blackwellHevc && !getenv(\"NVENCVT_NO_HEV1\"))" in reg and
     "const int below = blackwellHevc ? 900 : rating;" in reg and "(cf == 3 || cf == (gHevcRext ? 2 : 1)) && (depth == 8 || depth == 10)" in vt and
     "(!h264Only || blackwellHevc) && !getenv(\"NVENCVT_NO_HEVCDEC\")" in reg and "const int deepest = d->blackwell ? 10 : 12;" in hevc and
     "(chroma_format == 2 && !d->blackwell) || bit_depth > deepest" in hevc)
@@ -66,6 +75,10 @@ arm("HEVC on Blackwell has the line buffer, its second area and the depth of the
     "ps->reserved7 = NVDEC_BLACKWELL_HEVC_REF_DEPTH(sps->bit_depth_luma);" in hevc and hevc.count("NVDEC_BLACKWELL_HEVC_INTER_LINES_WORD") == 1 and
     "memset(ps, 0, sizeof *ps + 256);" in hevc and hevc.index("no completion") < hevc.index("    chan_done(c);") < hevc.index("if (d->blackwell && d->err_status)")
     and "#define NVDEC_BLACKWELL_HEVC_REF_DEPTH(depth) ((unsigned short)(((depth) - 8) << 2))" in H)
+arm("damaged HEVC on Blackwell keeps one picture per sample: references stood in for, pictures with an error replaced, never more than eight in a row",
+    "const bool stand = d->blackwell && !hevc_is_irap(s->nal_type);" in hevc and "const int from = ++d->bad_run <= BAD_RUN ? nearest(d, poc, surf) : -1;" in hevc
+    and "if (from < 0) return -1;" in hevc and "} else d->bad_run = 0;" in hevc and "++d->bad_run > BAD_RUN) return -1;" in hevc and "enum { BAD_RUN = 8 };" in hevc
+    and "if (d->blackwell && r <= 0 && d->damaged) {" in vt)
 arm("NEG: HEVC, MPEG and the other codecs are still gated by h264Only", reg.count('!h264Only') >= 3)
 print("""Measured on an RTX 5080: VP9, AV1 and HEVC 4:2:2 / 4:4:4, 8 and 10 bits, bit-exact (see nvdec_class.h). OPEN: references of another size,
 VP9 beyond 10 bits.""")

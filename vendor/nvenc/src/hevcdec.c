@@ -30,7 +30,7 @@ int hevcdec_open(HevcDec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth
     d->rm = rm; d->maxW = (maxW + 63) & ~63u; d->maxH = (maxH + 63) & ~63u;
     d->bit_depth = bit_depth; d->bps = bit_depth > 8 ? 2 : 1; d->chroma_format = chroma_format;
     d->pitch = (size_t)d->maxW * (size_t)d->bps;
-    d->first_pic = true; d->after_eos = true;
+    d->first_pic = true; d->after_eos = true; d->last_surf = -1;
     NV_NVDEC_ALLOCATION_PARAMETERS dp = { .size = sizeof dp, .prohibitMultipleInstances = 0, .engineInstance = 0 };
     d->turing = rm_class(rm, RM_CLS_NVDEC) == 0xc4b0;
     if (chan_create(rm, &d->chan, NV2080_ENGINE_TYPE_NVDEC0, rm_class(rm, RM_CLS_NVDEC), &dp)) { fprintf(stderr, "hevcdec: channel failed\n"); return -1; }
@@ -168,6 +168,49 @@ static int find_poc(const HevcDec *d, int poc, bool lsb_only, int max_lsb)
     return -1;
 }
 
+// ---- damaged streams on Blackwell ----
+// Apple's decoder, which took 4:2:2 and 4:4:4 before, shows a picture for every sample of a damaged stream; a decoder that reports an error
+// makes ffmpeg drop the picture and start a new session, without any reference. So a reference that is gone is stood in for by the nearest
+// one (grey if there is none), and a picture the engine ends with an error becomes a copy of the nearest. Eight in a row are not damage but
+// something the engine does not decode: reported.
+enum { BAD_RUN = 8 };
+static int nearest(const HevcDec *d, int poc, int but)
+{
+    int best = -1;
+    for (int i = 0; i < HEVC_SURFACES; i++) if (d->ref[i] && i != but && (best < 0 || abs(d->poc[i] - poc) < abs(d->poc[best] - poc))) best = i;
+    return best >= 0 ? best : d->last_surf != but ? d->last_surf : -1;
+}
+static int free_surface(const HevcDec *d, const bool *keep)   // not held by the caller, not a reference, the newest picture last of all
+{
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < HEVC_SURFACES; i++) if (!d->busy[i] && !d->ref[i] && !(keep && keep[i]) && (pass || !d->blackwell || i != d->last_surf)) return i;
+    return -1;
+}
+static void copy_surface(HevcDec *d, int to, int from)
+{
+    memcpy(d->luma[to].cpu, d->luma[from].cpu, d->luma[to].size); memcpy(d->chroma[to].cpu, d->chroma[from].cpu, d->chroma[to].size);
+}
+static int stand_in(HevcDec *d, int poc, const bool *keep)
+{
+    int k = nearest(d, poc, -1);
+    if (k >= 0 || (k = free_surface(d, keep)) < 0) return k;
+    uint16_t *y = d->luma[k].cpu, *c = d->chroma[k].cpu; const uint16_t grey = d->bps == 1 ? 0x8080 : 0x8000;
+    for (size_t i = 0; i < d->luma[k].size / 2; i++) y[i] = grey;
+    for (size_t i = 0; i < d->chroma[k].size / 2; i++) c[i] = grey;
+    d->poc[k] = poc;
+    return k;
+}
+int hevcdec_repeat(HevcDec *d)
+{
+    const int from = d->last_surf, to = free_surface(d, NULL);
+    d->damaged = false;
+    if (!d->blackwell || from < 0 || to < 0 || to == from || ++d->bad_run > BAD_RUN) return -1;
+    copy_surface(d, to, from);
+    d->busy[to] = true; d->cur_surf = to; d->cur_output = true; d->engine_ms = 0;
+    fprintf(stderr, "hevcdec: damaged picture, the last one repeated\n");
+    return 1;
+}
+
 static int apply_rps(HevcDec *d, const HevcSps *sps, const HevcSlice *s, int poc, bool irap_nro, Rps *o)
 {
     memset(o, 0, sizeof *o);
@@ -175,6 +218,7 @@ static int apply_rps(HevcDec *d, const HevcSps *sps, const HevcSlice *s, int poc
     if (hevc_is_idr(s->nal_type)) return 0;
     const int max_lsb = 1 << sps->log2_max_poc_lsb;
     bool keep[HEVC_SURFACES] = { false }; bool lt[HEVC_SURFACES] = { false };
+    const bool stand = d->blackwell && !hevc_is_irap(s->nal_type);
     int missing = 0;
     // long-term first (they may also match a short-term POC)
     int msb_cycle = 0;
@@ -182,13 +226,14 @@ static int apply_rps(HevcDec *d, const HevcSps *sps, const HevcSlice *s, int poc
         if (i == 0 || i == s->num_long_term_sps) msb_cycle = s->lt_delta_msb_cycle[i]; else msb_cycle += s->lt_delta_msb_cycle[i];
         int p = s->lt_poc_lsb[i]; bool lsb_only = !s->lt_msb_present[i];
         if (!lsb_only) p += poc - msb_cycle * max_lsb - (poc & (max_lsb - 1));
-        const int k = find_poc(d, p, lsb_only, max_lsb);
-        if (k < 0) { missing++; continue; }
+        int k = find_poc(d, p, lsb_only, max_lsb);
+        if (k < 0) { missing++; if (!stand || !s->lt_used[i] || (k = stand_in(d, p, keep)) < 0) continue; }
         keep[k] = lt[k] = true;
         if (s->lt_used[i]) o->lt_curr[o->n_lt++] = k; else o->foll[o->nfoll++] = k;
     }
     for (int i = 0; i < s->st_rps.num_negative + s->st_rps.num_positive; i++) {
-        const int k = find_poc(d, poc + s->st_rps.delta_poc[i], false, max_lsb);
+        int k = find_poc(d, poc + s->st_rps.delta_poc[i], false, max_lsb);
+        if (k < 0 && stand && s->st_rps.used[i]) { if ((k = stand_in(d, poc + s->st_rps.delta_poc[i], keep)) >= 0) missing++; }
         if (k < 0 || lt[k]) { if (s->st_rps.used[i]) missing++; continue; }
         keep[k] = true;
         if (!s->st_rps.used[i]) o->foll[o->nfoll++] = k;
@@ -208,6 +253,7 @@ static int decode_pending(HevcDec *d)
     const HevcPps *pps = &d->params.pps[sl->pps_id]; const HevcSps *sps = &d->params.sps[pps->sps_id];
     if ((unsigned)sps->width > d->maxW || (unsigned)sps->height > d->maxH) { fprintf(stderr, "hevcdec: %dx%d is larger than the session (%ux%u)\n", sps->width, sps->height, d->maxW, d->maxH); return -1; }
     if (sps->bit_depth_luma != d->bit_depth || sps->chroma_format_idc != d->chroma_format) { fprintf(stderr, "hevcdec: format changed\n"); return -1; }
+    if (d->blackwell && hevc_blackwell_unmeasured(sps)) { fprintf(stderr, "hevcdec: %s changed to one that is refused\n", hevc_blackwell_unmeasured(sps)); return -1; }
     const int t = sl->nal_type;
     const bool irap = hevc_is_irap(t);
     bool nro = false;
@@ -219,8 +265,8 @@ static int decode_pending(HevcDec *d)
     Rps r; const int missing = apply_rps(d, sps, sl, poc, irap && nro, &r);
     if (missing && d->verbose) printf("  hevcdec: POC %d: %d reference pictures missing\n", poc, missing);
     // a free surface: not held by the caller, not a reference
-    int surf = -1;
-    for (int i = 0; i < HEVC_SURFACES && surf < 0; i++) if (!d->busy[i] && !d->ref[i]) surf = i;
+    const int surf = free_surface(d, NULL);
+    if (surf == d->last_surf) d->last_surf = -1;
     if (surf < 0) { fprintf(stderr, "hevcdec: no free surface (the caller holds too many)\n"); return -1; }
 
     memcpy(d->bs.cpu, d->au, d->auN);
@@ -379,7 +425,13 @@ static int decode_pending(HevcDec *d)
         printf("  hevcdec: surf %2d nal %2d %c POC %4d slices %d refs %d (%d/%d/%d) -> status 0x%x, intra %u inter %u, err ctb 0x%x, %.2f ms\n",
                surf, t, "BPI"[sl->slice_type % 3], poc, nAu, nref, r.n_before, r.n_after, r.n_lt, d->err_status,
                st->hevc.frame_status_intra_cnt, st->hevc.frame_status_inter_cnt, st->hevc.error_ctb_pos, d->engine_ms);
-    if (d->blackwell && d->err_status) { fprintf(stderr, "hevcdec: decode error 0x%x\n", d->err_status); return -1; }   // as av1dec.c
+    if (d->blackwell && d->err_status) {
+        const int from = ++d->bad_run <= BAD_RUN ? nearest(d, poc, surf) : -1;
+        fprintf(stderr, "hevcdec: decode error 0x%x%s\n", d->err_status, from < 0 ? "" : ", the nearest picture instead");
+        if (from < 0) return -1;
+        copy_surface(d, surf, from);
+    } else d->bad_run = 0;
+    d->last_surf = surf;
     d->poc[surf] = poc; d->ref[surf] = 1;                   // the current picture is a short-term reference (8.3.2)
     d->busy[surf] = true; d->cur_surf = surf; d->cur_poc = poc;
     d->cur_w = sps->width - sps->conf_win_left - sps->conf_win_right; d->cur_h = sps->height - sps->conf_win_top - sps->conf_win_bottom;
@@ -402,12 +454,12 @@ int hevcdec_nal(HevcDec *d, const uint8_t *nal, size_t len)
     if (t <= HEVC_NAL_RSV_IRAP_23) {
         if (t > HEVC_NAL_CRA || (t >= 10 && t <= 15)) return 0;   // reserved types
         HevcSlice s;
-        if (hevc_parse_slice_header(&d->params, nal, len, &s)) { fprintf(stderr, "hevcdec: slice header parse failed\n"); return -1; }
+        if (hevc_parse_slice_header(&d->params, nal, len, &s)) { fprintf(stderr, "hevcdec: slice header parse failed\n"); d->damaged = true; return -1; }
         int r = 0;
         if (d->auSlices && s.first_slice_segment_in_pic) r = decode_pending(d);
         if (r < 0) return r;
         if (!d->auSlices) {
-            if (!s.first_slice_segment_in_pic) return r;      // the start of the picture was lost
+            if (!s.first_slice_segment_in_pic) { d->damaged = true; return r; }   // the start of the picture was lost
             d->auFirst = s;
         }
         if (d->auN + len + 3 > d->auCap) { fprintf(stderr, "hevcdec: access unit too large\n"); return -1; }
