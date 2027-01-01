@@ -25,6 +25,7 @@
 #include "resserv/rs_client.h"
 #pragma clang diagnostic pop
 #include "nvrm_pageoff_lifecycle.h"
+#include "nvrm_pageoff_runs.h"
 #define NVRM_SS_KERNEL_ABI 1
 #include "nvrm_surfshare_abi.h"
 
@@ -56,6 +57,7 @@ typedef struct {
     NvHandle client;
     NvHandle channel;
     MEMORY_DESCRIPTOR *source;
+    MEMORY_DESCRIPTOR *mapped;      // owns the IOMMU mapping when ranges[] only name its device addresses
     void *dmaPrivate;
     NvU64 target;
     NvU32 rangeCount;
@@ -74,6 +76,7 @@ static void _pageoffDestroy(NvrmPageoffTransfer *transfer)
     nv_dma_pageoff_detach(transfer->nv, transfer);
     for (NvU32 i = 0; i < transfer->rangeCount; i++)
         if (transfer->ranges[i].descriptor) memdescDestroy(transfer->ranges[i].descriptor);
+    if (transfer->mapped) memdescDestroy(transfer->mapped);   // after the ranges that name its addresses
     memdescDestroy(transfer->source);
     nv_dma_pageoff_release(transfer->dmaPrivate);
     portMemFree(transfer);
@@ -183,6 +186,43 @@ static NV_STATUS _pageoffMakeRange(OBJGPU *gpu, NvrmPageoffRange *range,
     return status;
 }
 
+// Behind an IOMMU the surface's pages are scattered in host memory but the mapper gives the GPU one range of device
+// addresses (or a few). RM copies a non-contiguous descriptor page by page, 8100 submissions for a 4K surface, so name
+// each run of device addresses with a contiguous descriptor of its own. These carry no IOMMU mapping: RM then uses the
+// address in them as it is. The mapped descriptor stays alive in transfer->mapped until the copy is proven done.
+// Any failure leaves the transfer as it was, which is the page by page copy. Nothing has been submitted yet.
+static NvBool _pageoffCoalesceMapped(OBJGPU *gpu, NvrmPageoffTransfer *transfer, NvU64 pageCount, NvU64 length)
+{
+    MEMORY_DESCRIPTOR *mapped = transfer->ranges[0].descriptor;
+    PIOVAMAPPING map = memdescGetIommuMap(mapped, gpu->busInfo.iovaspaceId);
+    if (!map || pageCount < 2 || memdescGetContiguity(mapped, AT_GPU)) return NV_FALSE;
+    const unsigned long long *iova = (const unsigned long long *)map->iovaArray;
+    const NvU32 runs = nvrm_pageoff_count_runs(iova, pageCount, RM_PAGE_SIZE, NVRM_PAGEOFF_MAX_IOVA_RUNS);
+    if (!runs || runs > pageCount / 2) return NV_FALSE;
+    NvrmPageoffRange ranges[NVRM_PAGEOFF_MAX_IOVA_RUNS];
+    portMemSet(ranges, 0, sizeof ranges);
+    NvU32 made = 0;
+    NvU64 offset = 0;
+    for (NvU64 i = 0; offset < length && made < runs; ) {
+        const NvU64 pages = nvrm_pageoff_run_length(iova, pageCount, i, RM_PAGE_SIZE);
+        const NvU64 bytes = NV_MIN(pages * RM_PAGE_SIZE, length - offset);
+        if (_pageoffMakeRange(gpu, &ranges[made], (const NvU64 *)&iova[i], pages, offset, bytes,
+                              NV_TRUE, NV_FALSE, transfer->dmaPrivate) != NV_OK) break;
+        made++;
+        offset += bytes;
+        i += pages;
+    }
+    if (offset != length) {
+        for (NvU32 r = 0; r < made; r++) memdescDestroy(ranges[r].descriptor);
+        return NV_FALSE;
+    }
+    transfer->mapped = mapped;
+    for (NvU32 r = 0; r < made; r++) transfer->ranges[r] = ranges[r];
+    transfer->rangeCount = made;
+    nvrm_pageoff_last_runs = made;
+    return NV_TRUE;
+}
+
 static NV_STATUS _pageoffCopyLocked(nv_state_t *nv, OBJGPU *gpu, NvU32 hClient, NvU32 hMemory,
                                     const NvU64 *pages, NvU64 pageCount, NvU64 length, void **dmaPrivate, NvU32 *lifetimeAck)
 {
@@ -212,11 +252,11 @@ static NV_STATUS _pageoffCopyLocked(nv_state_t *nv, OBJGPU *gpu, NvU32 hClient, 
     nvrm_pageoff_last_runs = runs;
     nvrm_pageoff_last_pages = pageCount;
     const NvBool coalesced = !remap && runs <= pageCount / 2;
-    const NvU32 rangeCount = coalesced ? (NvU32)runs : 1;
-    if (coalesced) nvrm_pageoff_coalesced++; else nvrm_pageoff_perpage++;
-    NvrmPageoffTransfer *transfer = portMemAllocNonPaged(sizeof *transfer + rangeCount * sizeof(NvrmPageoffRange));
+    NvU32 rangeCount = coalesced ? (NvU32)runs : 1;
+    const NvU32 capacity = remap ? NVRM_PAGEOFF_MAX_IOVA_RUNS : rangeCount;   // a mapped copy may be split further below
+    NvrmPageoffTransfer *transfer = portMemAllocNonPaged(sizeof *transfer + capacity * sizeof(NvrmPageoffRange));
     if (!transfer) return NV_ERR_NO_MEMORY;
-    portMemSet(transfer, 0, sizeof *transfer + rangeCount * sizeof(NvrmPageoffRange));
+    portMemSet(transfer, 0, sizeof *transfer + capacity * sizeof(NvrmPageoffRange));
     transfer->nv = nv;
     transfer->ce = ce;
     transfer->client = ce->pChannel->hClient;
@@ -257,6 +297,9 @@ static NV_STATUS _pageoffCopyLocked(nv_state_t *nv, OBJGPU *gpu, NvU32 hClient, 
         }
         if (status != NV_OK) { _pageoffDestroy(transfer); return status; }
     }
+    const NvBool mappedRuns = remap && _pageoffCoalesceMapped(gpu, transfer, pageCount, length);
+    rangeCount = transfer->rangeCount;
+    if (coalesced || mappedRuns) nvrm_pageoff_coalesced++; else nvrm_pageoff_perpage++;
 
     status = NV_OK;
     for (NvU32 r = 0; r < rangeCount; r++) {
