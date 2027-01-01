@@ -143,6 +143,7 @@ struct FB {
     uint64_t fTracePending = 0;
     uint64_t fFlipSubmitAbs = 0; unsigned fLatchLateLogs = 0;
     int faultLogs = 0; const char *faultWhy = "";
+    int armed = 0; void armFaultReset() { armed++; }
     void flipFaultLog(const char *why) { faultLogs++; faultWhy = why; }
     enum { kPriorDone = 0, kPriorLate = 1, kPriorStuck = 2 };
     struct { NvKmsKapiDisplayModeTimings timings; } fMode;

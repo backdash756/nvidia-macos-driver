@@ -830,6 +830,13 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     bool fPendingFrame = false;
     unsigned fFaultRecoveries = 0, fFaultRetries = 0;
     bool recoverSubmission();
+    // A fault no completion ends: the head is switched off, which takes every surface off it, and lit by a full mode set.
+    bool resetFaultedHead();
+    void armFaultReset();
+    static void faultResetFire(thread_call_param_t p0, thread_call_param_t);
+    thread_call_t fFaultReset = nullptr;
+    bool fFaultDark = false;             // switched off by resetFaultedHead and not lit again yet
+    unsigned fFaultResets = 0, fFaultResetTries = 0;
     void publishFlipWait();
     unsigned fRejected = 0;     // commits NVKMS refused on this head, for NVRMRejectedCommits
     uint64_t fEnableAbs = 0;    // when enableController ran, for the first-primary-flip timing line
@@ -2230,6 +2237,7 @@ void NVRMNVDAFramebuffer::hotplugFire(thread_call_param_t, thread_call_param_t)
     }
     for (unsigned f = 0; f < nrelight; f++) {
         NVRMNVDAFramebuffer *fb = relight[f];
+        { NVRMDisplayGate gate; fb->fFaultResetTries = 0; }   // a reconnected display gets its resets again
         bool ok = !OSAddAtomic(0, &fb->fStopping) && !fb->fHeadSlept && fb->reflip();
         FBLOG("hot-plug: display 0x%x is back (fb %u): head %u lit again -> ok %u rc %d",
               fb->fDisplay, fb->fIndex, fb->fHead, (unsigned)ok, fb->fReflipRc);
@@ -2464,6 +2472,63 @@ bool NVRMNVDAFramebuffer::recoverSubmission()
     setProperty("NVRMFaultRecoveries", (unsigned long long)fFaultRecoveries, 32);
     return true;
 }
+// Seen on an HDMI receiver switched off and on: NVKMS took the mode set for its new EDID, the flip in it never completed,
+// and the head refused every later mode and frame. Switching the head off is a mode set of its own that NVKMS finishes
+// before it returns; no surface is on the head afterwards, so nothing is left to wait for. The caller lights the head
+// with a full mode set. Goes past submitConfig, which refuses everything on a faulted head. Display gate held.
+bool NVRMNVDAFramebuffer::resetFaultedHead()
+{
+    if (!fSubmissionFaulted) return true;
+    if (!fKms || !fDev || !fSurf || fHead >= 8 || fProxy || fSurActive || !rmGpuReady()) return false;
+    struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
+    struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
+    if (!cfg || !rep) { if (cfg) IOFree(cfg, sizeof *cfg); if (rep) IOFree(rep, sizeof *rep); return false; }
+    nvu_zero(cfg, sizeof *cfg); nvu_zero(rep, sizeof *rep);
+    cfg->headsMask = 1u << fHead;
+    struct NvKmsKapiHeadRequestedConfig *hr = &cfg->headRequestedConfig[fHead];
+    nvrmHeadConfigBaseline(hr);
+    hr->modeSetConfig.bActive = NV_FALSE;
+    hr->modeSetConfig.numDisplays = 0;
+    hr->flags.activeChanged = hr->flags.displaysChanged = NV_TRUE;
+    const uint64_t t0 = mach_absolute_time();
+    const bool ok = fKms->applyModeSetConfig(fDev, cfg, rep, NV_TRUE) && rep->flipResult == NV_KMS_FLIP_RESULT_SUCCESS;
+    uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+    IOFree(cfg, sizeof *cfg); IOFree(rep, sizeof *rep);
+    FBLOG("head %u fault reset: switched off -> %s in %llu us", fHead, ok ? "ok" : "REFUSED, it stays faulted",
+          (unsigned long long)(ns / 1000));
+    if (!ok) return false;
+    fSubmissionFaulted = false; fSubmissionSeen = false; fTracePending = 0;
+    fFrontSurf = fSurf;
+    fCurShownKnown = false;   // the mode set that lights the head names no cursor
+    fFaultDark = true; fFaultRetries = 0;
+    setProperty("NVRMFaultResets", (unsigned long long)++fFaultResets, 32);
+    return true;
+}
+// macOS need not set a mode after a fault, so the head is also reset from a timer: 2, 4, 8, 16, 32, 32 s after it. Six tries
+// until the next hot-plug of this display: a display that faults every time must not flash for the rest of the session.
+void NVRMNVDAFramebuffer::armFaultReset()
+{
+    if (!fFaultReset || fFaultResetTries >= 6) return;
+    const unsigned s = 2u << (fFaultResetTries < 4 ? fFaultResetTries : 4);
+    fFaultResetTries++;
+    uint64_t deadline; clock_interval_to_deadline(s, kSecondScale, &deadline);
+    scheduleCall(fFaultReset, deadline);
+}
+void NVRMNVDAFramebuffer::faultResetFire(thread_call_param_t p0, thread_call_param_t)
+{
+    NVRMNVDAFramebuffer *me = (NVRMNVDAFramebuffer *)p0;
+    NVRMCallReference callReference(me);
+    if (OSAddAtomic(0, &me->fStopping)) return;
+    NVRMDisplayGate gate; if (!gate.valid()) return;
+    if (!me->fSubmissionFaulted && !me->fFaultDark) return;
+    // A display that is gone or asleep is lit by its own path (hotplugFire, setHeadPower), which goes through reflip too.
+    if (me->fDpyLost || me->fHeadSlept || !me->fPowerOn || !me->fModeSet || !me->fSurf) return;
+    if (me->fSubmissionFaulted && me->recoverSubmission()) return;
+    const unsigned tries = me->fFaultResetTries;
+    const bool ok = me->reflip();
+    FBLOG("head %u fault reset: lit again -> %s (try %u)", me->fHead, ok ? "ok" : "FAILED", me->fFaultResetTries);
+    if (!ok && me->fFaultResetTries == tries) me->armFaultReset();   // a new fault has armed it already
+}
 // The accelerator bounds its own wait for a flip in flight by the same period (NVAccel reads this when it has to wait).
 void NVRMNVDAFramebuffer::publishFlipWait()
 {
@@ -2535,6 +2600,7 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
         while (prior == kPriorLate && !frame) prior = priorFlipState();
         if (prior == kPriorStuck) {
             flipFaultLog("prior completion unavailable");
+            armFaultReset();
             fSubmissionFaulted = true; return NV_FALSE;
         }
         if (prior == kPriorLate) {
@@ -2614,6 +2680,7 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
         setProperty("NVRMFirstPrimaryFlipMs", (unsigned long long)(ns / 1000000), 64);
     }
     fSubmissionSeen = true;
+    fFaultDark = false;
     fTracePending = sequence;
     fTracePendingSurface = sequence ? selected : nullptr;
     fFlipSubmitAbs = submit0;
@@ -2662,10 +2729,12 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
             if (frame && presentStatsNote(fHead, flipWaitUs(), true, true, false, (uint32_t)(late / 1000))) PRESENT_STATS_LOG();
             return NV_TRUE;
         }
-        uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - submit0, &ns);
+        // A mode set itself takes 70-200 ms before it returns; counted from its submit, its flip had one period to land.
+        uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - (frame ? submit0 : latch0), &ns);
         if (ns / 1000 >= kFlipStuckUs) break;
     }
     flipFaultLog("submitted completion unavailable");
+    armFaultReset();
     fSubmissionFaulted = true; return NV_FALSE;
 }
 
@@ -2711,7 +2780,7 @@ bool NVRMNVDAFramebuffer::reflip()
 {
     NVRMDisplayGate gate; if (!gate.valid()) return false;
     if (!fKms || !fDev || !fSurf) return false;
-    if (!recoverSubmission()) return false;
+    if (!recoverSubmission() && !resetFaultedHead()) return false;
     struct NvKmsKapiSurface *front = fFrontSurf ? fFrontSurf : fSurf;
     struct NvKmsKapiRequestedModeSetConfig *cfg =
         (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
@@ -2836,7 +2905,7 @@ IOReturn NVRMNVDAFramebuffer::nvrmSetGamma(UInt32 channels, UInt32 count, UInt32
     }
     fGammaOn = true;
     // Not lit yet (boot, display sleep, GPU in standby, console aperture): the next modeset carries the table.
-    if (!fModeSet || !fSurf || fHeadSlept || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
+    if (!fModeSet || !fSurf || fHeadSlept || fFaultDark || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
     NVRMDisplayGate gate; if (!gate.valid() || !fKms || !fDev) return kIOReturnSuccess;
     struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
     struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
@@ -3540,6 +3609,7 @@ bool NVRMNVDAFramebuffer::start(IOService *provider)
                                        : fHwVblWanted ? "deferred until NVKMS latches a flip on this head" : "not available - the timer stays the VBL");
     fReflip = nvrmfbCall(reflipFire, this);
     fGpuWake = nvrmfbCall(gpuWakeFire, this);
+    fFaultReset = nvrmfbCall(faultResetFire, this);
     if (fIndex == 0) fHdaTraceCall = nvrmfbCall(hdaTraceFire, this);
     // Use the same priority kernel interest as IOGraphics. XNU may filter
     // the legacy general-interest notifications during a graphics capability transition.
@@ -3609,7 +3679,7 @@ void NVRMNVDAFramebuffer::stop(IOService *provider)
         if (sl) IORecursiveLockUnlock(sl);
         if (mine) release();
     }
-    thread_call_t *calls[] = {&fHwVblCall, &fReflip, &fGpuWake, &fBars, &fVblTimer, &fSampler, &fHeadProbe, &fCursorCall, &fConnectNotify, &fAudioCall, &fHdaTraceCall};
+    thread_call_t *calls[] = {&fHwVblCall, &fReflip, &fGpuWake, &fFaultReset, &fBars, &fVblTimer, &fSampler, &fHeadProbe, &fCursorCall, &fConnectNotify, &fAudioCall, &fHdaTraceCall};
     for (unsigned i = 0; i < sizeof calls / sizeof calls[0]; ++i) {
         thread_call_t call = *calls[i];
         if (!call) continue;
@@ -4206,7 +4276,7 @@ int NVRMNVDAFramebuffer::dtIndex(IODisplayModeID id) const
 IOReturn NVRMNVDAFramebuffer::switchMode(IODisplayModeID id, const struct NvKmsKapiDisplayMode &m, NvU32 w, NvU32 h, UInt32 transform)
 {
     NVRMDisplayGate gate; if (!gate.valid()) return kIOReturnNoMemory;
-    if (!recoverSubmission()) return kIOReturnNotReady;
+    if (!recoverSubmission() && !resetFaultedHead()) return kIOReturnNotReady;
     if (!fKms || !fDev || !fMem || fConsoleAperture) return kIOReturnNotReady;
     NvU32 pitch = 0;
     if (!nvrmKmsRasterValid(w, h) || !nvrmKmsRasterValid(m.timings.hVisible, m.timings.vVisible) ||
@@ -4257,7 +4327,7 @@ IOReturn NVRMNVDAFramebuffer::switchMode(IODisplayModeID id, const struct NvKmsK
     if (!ok) {
         fHdrActive = hdrBefore;
         if (!fSubmissionFaulted) fKms->destroySurface(fDev, ns);
-        if (fPendingScaled) {   // a scaled mode the head refused: remember how heavy, so validateDetailedTiming stops offering such modes
+        if (fPendingScaled && !fSubmissionFaulted) {   // a scaled mode the head refused: remember how heavy, so validateDetailedTiming stops offering such modes
             const unsigned long long before = fScalerLimit;
             fScalerLimit = nvrmScalerLearn(fScalerLimit, fPendingLoad);
             if (fScalerLimit != before) FBLOG("fb%u: the head refused a scaled mode of load %llu pixels/s; scaled modes above %llu are no longer offered", fIndex, fPendingLoad, fScalerLimit);
@@ -4387,7 +4457,7 @@ bool NVRMNVDAFramebuffer::trialScaledMode(const IODetailedTimingInformationV2 &d
 // set per timing. Only with the head lit and idle; the result is the same fScalerLimit the refusals teach.
 void NVRMNVDAFramebuffer::probeScalerLimit()
 {
-    if (!fModeSet || !fSurf || fHeadSlept || fConsoleAperture || fSubmissionFaulted || !rmGpuReady() || !fKms || !fDev) return;
+    if (!fModeSet || !fSurf || fHeadSlept || fFaultDark || fConsoleAperture || fSubmissionFaulted || !rmGpuReady() || !fKms || !fDev) return;
     static const unsigned kMax = 512;
     unsigned long long *loads = (unsigned long long *)IOMalloc(kMax * sizeof *loads);
     unsigned *idx = (unsigned *)IOMalloc(kMax * sizeof *idx);
@@ -5358,7 +5428,7 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
                                static_cast<const NMFlickerLink *>(param2), home ? static_cast<const NVRMVramRequest *>(param3) : nullptr);
         f->flipResult = rc;
         // Busy: the previous flip is still on its way to the panel; the caller keeps its frame and presents the next.
-        return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
+        return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || fFaultDark || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
     }
     if (functionName && functionName->isEqualTo(NVRM_FLIP_FN)) {
         struct NVRMFlipRequest *f = (struct NVRMFlipRequest *)param1;
@@ -5367,7 +5437,7 @@ IOReturn NVRMNVDAFramebuffer::callPlatformFunction(const OSSymbol *functionName,
         bool ok = flipToMemory((struct NvKmsKapiMemory *)f->kapiMemory,
                                f->width, f->height, f->pitch, &rc, false, f->allocationCookie);
         f->flipResult = rc;
-        return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
+        return ok ? kIOReturnSuccess : rc == (int)NV_KMS_FLIP_RESULT_IN_PROGRESS ? kIOReturnBusy : (fHeadSlept || fFaultDark || !rmGpuReady()) ? kIOReturnNotReady : kIOReturnIOError;
     }
     const char *name = functionName ? functionName->getCStringNoCopy() : "(null)";
     if (!isAlloc && !isFree)
@@ -5389,7 +5459,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                                    const NVRMVramRequest *copied)
 {
     NVRMDisplayGate gate(kDisplayGateFlip, fHead, link ? link->sequence : 0);
-    if (!gate.valid() || !recoverSubmission()) return false;
+    if (!gate.valid() || !recoverSubmission() || fFaultDark) return false;
     if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
                    copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
     unsigned long long bar1 = 0;
@@ -5441,6 +5511,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
             if (prior != kPriorDone) {
                 if (prior == kPriorStuck) {
                     flipFaultLog("prior completion unavailable (surface reuse)");
+                    armFaultReset();
                     fSubmissionFaulted = true;
                 }
                 if (prior == kPriorLate) OSIncrementAtomic((volatile SInt32 *)&gFlipLatchLate);
@@ -5624,7 +5695,7 @@ IOReturn NVRMNVDAFramebuffer::setHdrMeta(const void *meta)
     m.maxCLL = v.desiredLightLevel_Max; m.maxFALL = v.desiredLightLevel_Avg;
     fHdrMeta = m; fHdrMetaSet = true;
     FBLOG("fb%u: HDR metadata: max %u cd/m2, CLL %u, FALL %u", fIndex, (unsigned)m.maxDisplayMasteringLuminance, (unsigned)m.maxCLL, (unsigned)m.maxFALL);
-    if (!fHdrActive || !fModeSet || !fSurf || fHeadSlept || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
+    if (!fHdrActive || !fModeSet || !fSurf || fHeadSlept || fFaultDark || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
     NVRMDisplayGate gate; if (!gate.valid() || !fKms || !fDev) return kIOReturnSuccess;
     struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
     struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
@@ -5651,7 +5722,7 @@ IOReturn NVRMNVDAFramebuffer::setVrr(bool on)
     if (!fVrrSupported || !fVrrMinHz) return kIOReturnUnsupported;
     if (on == fVrrOn) return kIOReturnSuccess;
     fVrrOn = on;
-    if (!fModeSet || !fSurf || fHeadSlept || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
+    if (!fModeSet || !fSurf || fHeadSlept || fFaultDark || fConsoleAperture || !rmGpuReady()) return kIOReturnSuccess;
     NVRMDisplayGate gate; if (!gate.valid() || !fKms || !fDev) return kIOReturnSuccess;
     struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
     struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
@@ -5671,7 +5742,7 @@ IOReturn NVRMNVDAFramebuffer::setVrr(bool on)
 // Vibrance without a mode set: the primary layer's colour matrix, in a commit that carries only that.
 bool NVRMNVDAFramebuffer::applyVibrance()
 {
-    if (!fModeSet || !fSurf || fHeadSlept || fConsoleAperture || !rmGpuReady()) return true;   // the next mode set carries it
+    if (!fModeSet || !fSurf || fHeadSlept || fFaultDark || fConsoleAperture || !rmGpuReady()) return true;   // the next mode set carries it
     NVRMDisplayGate gate; if (!gate.valid() || !fKms || !fDev) return true;
     struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
     struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
@@ -5772,6 +5843,7 @@ bool NVRMNVDAFramebuffer::headOff()
 {
     NVRMDisplayGate gate; if (!gate.valid()) return false;
     if (!fKms || !fDev) return false;
+    if (!recoverSubmission()) return resetFaultedHead();   // the reset is the switch-off
     struct NvKmsKapiRequestedModeSetConfig *cfg = (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
     struct NvKmsKapiModeSetReplyConfig *rep = (struct NvKmsKapiModeSetReplyConfig *)IOMalloc(sizeof *rep);
     if (!cfg || !rep) { if (cfg) IOFree(cfg, sizeof *cfg); if (rep) IOFree(rep, sizeof *rep); return false; }
