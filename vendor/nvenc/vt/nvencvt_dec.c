@@ -329,6 +329,7 @@ static OSStatus start_av1(DState *s, VTVideoDecoderSession session, CMVideoForma
 
 // HEVC: the parameter sets of the hvcC atom (the session is sized from the largest SPS and fed all of them first). What
 // NVDEC on Ada decodes and CoreVideo has a biplanar format for: 4:2:0 and 4:4:4, 8 or 10 bits, up to 8192x8192.
+static bool gHevcRext;   // Blackwell (nvdecvt_register)
 static OSStatus start_hevc(DState *s, VTVideoDecoderSession session, CMVideoFormatDescriptionRef fmt)
 {
     size_t count = 0; int nalLen = 4;
@@ -350,7 +351,8 @@ static OSStatus start_hevc(DState *s, VTVideoDecoderSession session, CMVideoForm
         }
     }
     free(pp);
-    const bool ok = cf >= 0 && (cf == 1 || cf == 3) && (depth == 8 || depth == 10) && cdepth == depth && W <= 8192 && H <= 8192;
+    // on Blackwell 4:2:2 and 4:4:4 alone: the regular decoder keeps Main and Main 10
+    const bool ok = cf >= 0 && (cf == 3 || cf == (gHevcRext ? 2 : 1)) && (depth == 8 || depth == 10) && cdepth == depth && W <= 8192 && H <= 8192;
     DLOG("startSession: HEVC %dx%d (coded %ux%u), %d-bit, chroma %d, %s range%s", cw, ch, W, H, depth, cf, full ? "full" : "video", ok ? "" : " - NOT SUPPORTED");
     if (!ok) return kVTVideoDecoderUnsupportedDataFormatErr;
     s->w = cw; s->h = ch;
@@ -364,6 +366,8 @@ static OSStatus start_hevc(DState *s, VTVideoDecoderSession session, CMVideoForm
     }
     const OSType pf = cf == 3 ? (depth == 8 ? (full ? kCVPixelFormatType_444YpCbCr8BiPlanarFullRange : kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange)
                                             : (full ? kCVPixelFormatType_444YpCbCr10BiPlanarFullRange : kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange))
+                    : cf == 2 ? (depth == 8 ? (full ? kCVPixelFormatType_422YpCbCr8BiPlanarFullRange : kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange)
+                                            : (full ? kCVPixelFormatType_422YpCbCr10BiPlanarFullRange : kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange))
                               : (depth == 8 ? (full ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
                                             : (full ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange));
     return set_output(s, session, fmt, pf, full);
@@ -993,6 +997,9 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     // in the plugin's own registration (avcOnly) as well. NVENCVT_BLACKWELL_AV1DEC=1 adds AV1 (8 and 10 bits, measured likewise).
     const bool blackwellAv1 = nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_AV1DEC"));
     const bool blackwellVp9 = blackwellAv1 || nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"));
+    // NVENCVT_BLACKWELL_HEVCDEC=1 adds HEVC 4:2:2 and 4:4:4 (8 and 10 bits), below NullMoth's own HEVC decoder, which refuses them: without
+    // it Apple's software decoder gets them.
+    const bool blackwellHevc = gHevcRext = (gNvencvtGpu == 4 || avcOnly) && nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_HEVCDEC"));
     const bool h264Only = gNvencvtGpu == 4 || avcOnly;   // the other codecs stay out: they untile every plane as Turing's
     typedef OSStatus (*RegFn)(FourCharCode, CFDictionaryRef, void *);
     RegFn reg = (RegFn)dlsym(RTLD_DEFAULT, "VTRegisterVideoDecoderWithInfo");
@@ -1015,17 +1022,18 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
         CFRelease(ic); CFRelease(nc);
         DLOG("registered %s -> %d (rating %d)", DECODER_ID_CHOICE, (int)sc, above);
     }
-    if (avcOnly && !blackwellVp9) {
+    if (avcOnly && !blackwellVp9 && !blackwellHevc) {
         CFRelease(nr);
         return st;
     }
-    if (NV_HEVC_HDR && !av1Vp9Only && !h264Only && !getenv("NVENCVT_NO_HEVCDEC")) {   // HEVC (NVENCVT_NO_HEVCDEC=1 leaves it out): above NullMoth's own HEVC decoder too
-        const void *vh[] = { CFSTR(DECODER_ID_HEVC), CFSTR("NVDEC - HEVC - mickys/nvenc"), nr, kCFBooleanTrue };
+    if (NV_HEVC_HDR && !av1Vp9Only && (!h264Only || blackwellHevc) && !getenv("NVENCVT_NO_HEVCDEC")) {   // HEVC (NVENCVT_NO_HEVCDEC=1 leaves it out): above NullMoth's own HEVC decoder too
+        const int below = blackwellHevc ? 900 : rating; CFNumberRef nh = CFNumberCreate(NULL, kCFNumberIntType, &below);   // theirs has 1000
+        const void *vh[] = { CFSTR(DECODER_ID_HEVC), CFSTR("NVDEC - HEVC - mickys/nvenc"), nh, kCFBooleanTrue };
         CFDictionaryRef ih = CFDictionaryCreate(NULL, k, vh, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         OSStatus sh = reg(kCMVideoCodecType_HEVC, ih, (void *)NVDecVT_CreateInstance);
         if (!getenv("NVENCVT_NO_HEV1")) { OSStatus s1 = reg(CODEC_HEV1, ih, (void *)NVDecVT_CreateInstance); DLOG("registered %s for hev1 -> %d", DECODER_ID_HEVC, (int)s1); }
-        CFRelease(ih);
-        DLOG("registered %s -> %d (rating %d)", DECODER_ID_HEVC, (int)sh, rating);
+        CFRelease(ih); CFRelease(nh);
+        DLOG("registered %s -> %d (rating %d)", DECODER_ID_HEVC, (int)sh, below);
     }
     if ((!h264Only || blackwellVp9) && !getenv("NVENCVT_NO_VP9DEC")) {
         const void *v9[] = { CFSTR(DECODER_ID_VP9), CFSTR("NVDEC - VP9 - mickys/nvenc"), nr, kCFBooleanTrue };

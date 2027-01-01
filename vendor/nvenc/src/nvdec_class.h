@@ -13,7 +13,9 @@
 // AV1, 8 and 10 bits: 352x288 to 2160p, tiles, hidden frames, film grain: every picture as dav1d's, once the picture setup names
 // the depth of the references and the second area of the line buffer (NVDEC_BLACKWELL_AV1_* below). Without the second, pictures
 // with references wider than about 352 ended in error status 5 or 0xd, not always the same ones.
-// Both: pictures whose references have another size (a resolution change without a key frame) are refused.
+// HEVC, 4:2:2 and 4:4:4, 8 and 10 bits (4:2:0 as well, but the regular decoder has that): 640x360 to 8192 wide, every picture as
+// ffmpeg's, with the same buffer, the same second area and the depth of the references in the setup (NVDEC_BLACKWELL_HEVC_*).
+// VP9 and AV1: pictures whose references have another size (a resolution change without a key frame) are refused.
 #pragma once
 // Blackwell only, in no public header (clc9b0.h ends at 0x4d8). The engine wrote 8 bytes per pixel of picture width into it.
 #define NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET 0x000004dcu
@@ -32,6 +34,11 @@
 #define NVDEC_BLACKWELL_AV1_INTER_LINES_WORD 2
 #define NVDEC_BLACKWELL_AV1_INTER_LINES(w) NVDEC_BLACKWELL_LINE_BUF_SIZE(w)
 #define NVDEC_BLACKWELL_AV1_LINE_BUF_SIZE(w) (2 * NVDEC_BLACKWELL_LINE_BUF_SIZE(w))
+// nvdec_hevc_pic_s has both: the depth in bits 2 to 5 of reserved7, as VP9's (values 1 and 2 make a 10-bit copy exact, 4 and 8 do
+// not), and the second area in the third word after the structure, as AV1's; without it pictures with references are wrong, without
+// an error. Written at 8192 pixels of 4:4:4, 10 bits: 0.6 bytes per pixel in the first area, 4 in the second.
+#define NVDEC_BLACKWELL_HEVC_REF_DEPTH(depth) ((unsigned short)(((depth) - 8) << 2))
+#define NVDEC_BLACKWELL_HEVC_INTER_LINES_WORD 2
 #define NVDEC_CLASS_GA10X 0xc7b0u
 #define NVDEC_CLASS_ADA 0xc9b0u
 #define NVDEC_CLASS_BLACKWELL 0xcfb0u

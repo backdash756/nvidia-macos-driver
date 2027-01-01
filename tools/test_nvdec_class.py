@@ -51,11 +51,22 @@ arm("Blackwell is told the bit depth of VP9's references, and only Blackwell", v
     'if (d->blackwell) ps->reserved1[NVDEC_BLACKWELL_VP9_REF_DEPTH_BYTE] = NVDEC_BLACKWELL_VP9_REF_DEPTH(f->bit_depth);' in vp9
     and '#define NVDEC_BLACKWELL_VP9_REF_DEPTH(depth) ((unsigned char)(((depth) - 8) << 2))' in (V/'src/nvdec_class.h').read_text())
 arm("an AV1 error on Blackwell is reported, not hidden behind the previous picture", 'if (d->blackwell && st->error_status)' in av1)
-arm("registration: Blackwell stays H.264-only; VP9 and AV1 each have a switch, also in the plugin's own registration",
+arm("registration: Blackwell stays H.264-only; VP9, AV1 and HEVC each have a switch, also in the plugin's own registration",
     'const bool h264Only = gNvencvtGpu == 4 || avcOnly;' in reg and '(!h264Only || blackwellVp9) && !getenv("NVENCVT_NO_VP9DEC")' in reg
-    and 'if (avcOnly && !blackwellVp9) {' in reg and 'nvdec_class_av1(nvcls, blackwellAv1)' in reg
+    and 'if (avcOnly && !blackwellVp9 && !blackwellHevc) {' in reg and 'nvdec_class_av1(nvcls, blackwellAv1)' in reg
     and 'nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"))' in reg)
+hevc=(V/'src/hevcdec.c').read_text(); vt=(V/'vt/nvencvt_dec.c').read_text()
+arm("HEVC on Blackwell: 4:2:2 and 4:4:4 alone, 8 and 10 bits, below the regular decoder (1000), behind its switch",
+    "gHevcRext = (gNvencvtGpu == 4 || avcOnly) && nvdec_blackwell_optin(getenv(\"NVENCVT_BLACKWELL_HEVCDEC\"));" in reg and
+    "const int below = blackwellHevc ? 900 : rating;" in reg and "(cf == 3 || cf == (gHevcRext ? 2 : 1)) && (depth == 8 || depth == 10)" in vt and
+    "(!h264Only || blackwellHevc) && !getenv(\"NVENCVT_NO_HEVCDEC\")" in reg and "const int deepest = d->blackwell ? 10 : 12;" in hevc and
+    "(chroma_format == 2 && !d->blackwell) || bit_depth > deepest" in hevc)
+arm("HEVC on Blackwell has the line buffer, its second area and the depth of the references; the push buffer starts over; errors are reported",
+    "if (d->blackwell) chan_mthd(c, 0, NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, 1, hi(d->lines.gpu));" in hevc and hevc.count("&d->lines") == 2 and
+    "ps->reserved7 = NVDEC_BLACKWELL_HEVC_REF_DEPTH(sps->bit_depth_luma);" in hevc and hevc.count("NVDEC_BLACKWELL_HEVC_INTER_LINES_WORD") == 1 and
+    "memset(ps, 0, sizeof *ps + 256);" in hevc and hevc.index("no completion") < hevc.index("    chan_done(c);") < hevc.index("if (d->blackwell && d->err_status)")
+    and "#define NVDEC_BLACKWELL_HEVC_REF_DEPTH(depth) ((unsigned short)(((depth) - 8) << 2))" in H)
 arm("NEG: HEVC, MPEG and the other codecs are still gated by h264Only", reg.count('!h264Only') >= 3)
-print("""Measured on an RTX 5080: VP9 and AV1, 8 and 10 bits, bit-exact (see nvdec_class.h). OPEN: references of another size,
+print("""Measured on an RTX 5080: VP9, AV1 and HEVC 4:2:2 / 4:4:4, 8 and 10 bits, bit-exact (see nvdec_class.h). OPEN: references of another size,
 VP9 beyond 10 bits.""")
 print("FAILED" if F else "all ok"); sys.exit(1 if F else 0)

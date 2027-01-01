@@ -1,5 +1,6 @@
 // hevcdec.c: see hevcdec.h. Section numbers refer to ITU-T H.265.
 #include "hevcdec.h"
+#include "nvdec_class.h"
 #include "nv_floor.h"
 #include "blocklinear.h"
 #include <stdio.h>
@@ -18,10 +19,12 @@ int hevcdec_open(HevcDec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth
 {
     memset(d, 0, sizeof *d);
     // Ada's NVDEC: 4:2:0 / 4:4:4, 8-12 bit, up to 8192x8192 (8440 lines decode as garbage); 4:2:2 (NVIDIA lists it from
-    // Blackwell on) and monochrome are answered with status 0x5
-    if (chroma_format == 0 || chroma_format == 2 || bit_depth > 12 || maxW > 8192 || maxH > 8192) {
+    // Blackwell on: nvdec_class.h) and monochrome are answered with status 0x5
+    d->blackwell = nvdec_class_blackwell(rm_class(rm, RM_CLS_NVDEC));
+    const int deepest = d->blackwell ? 10 : 12;   // 12 bits: not measured there
+    if (chroma_format == 0 || (chroma_format == 2 && !d->blackwell) || bit_depth > deepest || maxW > 8192 || maxH > 8192) {
         fprintf(stderr, "hevcdec: %s is not supported by this engine\n", chroma_format == 0 ? "monochrome" : chroma_format == 2 ? "4:2:2" :
-                bit_depth > 12 ? "bit depth > 12" : "a picture over 8192");
+                bit_depth > deepest ? "the bit depth" : "a picture over 8192");
         return -1;
     }
     d->rm = rm; d->maxW = (maxW + 63) & ~63u; d->maxH = (maxH + 63) & ~63u;
@@ -59,7 +62,7 @@ int hevcdec_open(HevcDec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth
     struct { RmMem *m; size_t size; } b[] = {
         { &d->setup, 0x2000 }, { &d->bs, d->auCap + 0x1000 }, { &d->scaling, 0x1000 }, { &d->tiles, 0x1000 },
         { &d->filter, flt }, { &d->coloc, d->colmv_size * HEVC_SURFACES }, { &d->intra, (size_t)d->maxW * 8 * (size_t)d->bps },
-        { &d->slinfo, 0x10000 }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
+        { &d->slinfo, 0x10000 }, { &d->lines, d->blackwell ? NVDEC_BLACKWELL_AV1_LINE_BUF_SIZE(d->maxW) : 0x1000 }, { &d->status, 0x1000 }, { &d->sem, 0x1000 } };
     for (size_t i = 0; i < sizeof b / sizeof b[0]; i++) {
         if (rm_mem_alloc(rm, b[i].m, (b[i].size + 0xfff) & ~(size_t)0xfff, 0x1000, true, true, true)) { fprintf(stderr, "hevcdec: alloc failed\n"); return -1; }
         memset(b[i].m->cpu, 0, b[i].m->size);
@@ -76,7 +79,7 @@ int hevcdec_open(HevcDec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth
 void hevcdec_close(HevcDec *d)
 {
     chan_destroy(&d->chan);
-    RmMem *m[] = { &d->setup, &d->bs, &d->scaling, &d->tiles, &d->filter, &d->coloc, &d->intra, &d->slinfo, &d->status, &d->sem };
+    RmMem *m[] = { &d->setup, &d->bs, &d->scaling, &d->tiles, &d->filter, &d->coloc, &d->intra, &d->slinfo, &d->lines, &d->status, &d->sem };
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) rm_mem_free(d->rm, m[i]);
     for (int i = 0; i < HEVC_SURFACES; i++) { rm_mem_free(d->rm, &d->luma[i]); rm_mem_free(d->rm, &d->chroma[i]); }
     free(d->au); d->au = NULL;
@@ -94,14 +97,14 @@ static unsigned sample(const uint8_t *p, size_t x, size_t y, size_t pitch, int b
 void hevcdec_read_nv12(HevcDec *d, int surf, uint8_t *y, size_t ystride, uint8_t *uv, size_t uvstride, unsigned w, unsigned h, unsigned x0, unsigned y0)
 {
     const size_t b = (size_t)d->bps, cp = d->chroma_format == 3 ? 2 * d->pitch : d->pitch;
-    const unsigned cw = d->chroma_format == 3 ? w : (w + 1) / 2, ch = d->chroma_format == 3 ? h : (h + 1) / 2;
+    const unsigned cw = d->chroma_format == 3 ? w : (w + 1) / 2, ch = d->chroma_format >= 2 ? h : (h + 1) / 2;
     if (!x0 && !y0) {
         nvenc_in_untile_plane(y, ystride, d->luma[surf].cpu, w * b, h, d->pitch);
         nvenc_in_untile_plane(uv, uvstride, d->chroma[surf].cpu, 2 * cw * b, ch, cp);
         return;
     }
     // a conformance window that crops the left / top: sample by sample (rare)
-    const unsigned cx0 = d->chroma_format == 3 ? x0 : x0 / 2, cy0 = d->chroma_format == 3 ? y0 : y0 / 2;
+    const unsigned cx0 = d->chroma_format == 3 ? x0 : x0 / 2, cy0 = d->chroma_format >= 2 ? y0 : y0 / 2;
     for (unsigned r = 0; r < h; r++) for (unsigned x = 0; x < w; x++) for (size_t k = 0; k < b; k++)
         y[r * ystride + x * b + k] = ((const uint8_t *)d->luma[surf].cpu)[nvenc_in_offset((x0 + x) * b + k, y0 + r, d->pitch)];
     for (unsigned r = 0; r < ch; r++) for (unsigned x = 0; x < 2 * cw; x++) for (size_t k = 0; k < b; k++)
@@ -222,7 +225,11 @@ static int decode_pending(HevcDec *d)
 
     memcpy(d->bs.cpu, d->au, d->auN);
     const int ctb = 1 << sps->log2_max_cb;
-    nvdec_hevc_pic_s *ps = d->setup.cpu; memset(ps, 0, sizeof *ps);
+    nvdec_hevc_pic_s *ps = d->setup.cpu; memset(ps, 0, sizeof *ps + 256);
+    if (d->blackwell) {
+        ps->reserved7 = NVDEC_BLACKWELL_HEVC_REF_DEPTH(sps->bit_depth_luma);
+        ((unsigned *)(ps + 1))[NVDEC_BLACKWELL_HEVC_INTER_LINES_WORD] = (unsigned)(NVDEC_BLACKWELL_AV1_INTER_LINES(d->maxW) >> 8);
+    }
     ps->stream_len = (unsigned)d->auN;
     ps->tileformat = 1; ps->gob_height = 0;
     ps->sw_start_code_e = 1;
@@ -343,6 +350,7 @@ static int decode_pending(HevcDec *d)
     // not on Turing (0xc4b0): its class has no such method and NVIDIA's driver sends none there (VP9: given one, that engine
     // misused the buffer; docs/traces/vp9dec-gtx1650-linux); HEVC never touched it on Turing anyway
     if (!d->turing) chan_mthd(c, 0, NVC9B0_SET_INTRA_TOP_BUF_OFFSET, 1, hi(d->intra.gpu));
+    if (d->blackwell) chan_mthd(c, 0, NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, 1, hi(d->lines.gpu));
     chan_mthd(c, 0, NVC9B0_HEVC_SET_SCALING_LIST_OFFSET, 1, hi(d->scaling.gpu));
     chan_mthd(c, 0, NVC9B0_HEVC_SET_TILE_SIZES_OFFSET, 1, hi(d->tiles.gpu));
     chan_mthd(c, 0, NVC9B0_HEVC_SET_FILTER_BUFFER_OFFSET, 1, hi(d->filter.gpu));
@@ -364,12 +372,14 @@ static int decode_pending(HevcDec *d)
     d->engine_ms = now_ms() - t0;
     d->auN = 0;
     if (sv[0] != val) { fprintf(stderr, "hevcdec: no completion (error notifier 0x%x)\n", chan_error(c)); return -1; }
+    chan_done(c);   // Blackwell never writes GPGet back (vp9dec.c)
     const nvdec_status_s *st = d->status.cpu;
     d->err_status = st->error_status; d->ok_blocks = st->hevc.frame_status_intra_cnt + st->hevc.frame_status_inter_cnt;
     if (d->verbose)
         printf("  hevcdec: surf %2d nal %2d %c POC %4d slices %d refs %d (%d/%d/%d) -> status 0x%x, intra %u inter %u, err ctb 0x%x, %.2f ms\n",
                surf, t, "BPI"[sl->slice_type % 3], poc, nAu, nref, r.n_before, r.n_after, r.n_lt, d->err_status,
                st->hevc.frame_status_intra_cnt, st->hevc.frame_status_inter_cnt, st->hevc.error_ctb_pos, d->engine_ms);
+    if (d->blackwell && d->err_status) { fprintf(stderr, "hevcdec: decode error 0x%x\n", d->err_status); return -1; }   // as av1dec.c
     d->poc[surf] = poc; d->ref[surf] = 1;                   // the current picture is a short-term reference (8.3.2)
     d->busy[surf] = true; d->cur_surf = surf; d->cur_poc = poc;
     d->cur_w = sps->width - sps->conf_win_left - sps->conf_win_right; d->cur_h = sps->height - sps->conf_win_top - sps->conf_win_bottom;

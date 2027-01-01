@@ -15,7 +15,7 @@ typedef struct {
     unsigned maxW, maxH;            // allocation size (pixels, multiple of 64)
     int bit_depth, bps, chroma_format;
     size_t pitch;                   // bytes
-    RmMem setup, bs, scaling, tiles, filter, coloc, intra, slinfo, status, sem;
+    RmMem setup, bs, scaling, tiles, filter, coloc, intra, slinfo, lines, status, sem;
     size_t colmv_size, flt_sao, flt_bsd, flt_above, flt_sao_above, flt_edge;
     RmMem luma[HEVC_SURFACES], chroma[HEVC_SURFACES];
     // per surface
@@ -26,6 +26,7 @@ typedef struct {
     bool first_pic, after_eos, skip_rasl;
     NvU32 semval;
     bool verbose;
+    bool blackwell;                 // NVDEC 0xcfb0: nvdec_class.h
     bool turing;                    // NVDEC 0xc4b0 (GTX 1650): no SET_INTRA_TOP_BUF_OFFSET
     // the picture just decoded
     int cur_surf, cur_poc, cur_w, cur_h, cur_crop[4];   // crop: left, right, top, bottom (luma samples)
@@ -47,6 +48,6 @@ int  hevcdec_nal(HevcDec *d, const uint8_t *nal, size_t len);
 int  hevcdec_flush(HevcDec *d);
 void hevcdec_release(HevcDec *d, int surf);
 // Copy a decoded surface out: I420 / I444 cropped (16-bit little-endian samples above 8 bits), or biplanar (NV12 / P010,
-// 4:4:4 like NV24) w x h from (x0, y0) (the conformance window's left / top crop).
+// 4:2:2 like NV16, 4:4:4 like NV24) w x h from (x0, y0) (the conformance window's left / top crop).
 void hevcdec_read_yuv(HevcDec *d, int surf, uint8_t *dst, const int crop[4], unsigned w, unsigned h);
 void hevcdec_read_nv12(HevcDec *d, int surf, uint8_t *y, size_t ystride, uint8_t *uv, size_t uvstride, unsigned w, unsigned h, unsigned x0, unsigned y0);
