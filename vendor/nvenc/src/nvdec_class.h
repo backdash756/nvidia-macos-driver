@@ -8,13 +8,20 @@
 // planes in Turing's layout (its H.264 pictures are in Blackwell's), and needs one buffer the headers do not know: without
 // it the first picture with references is a fault at address 0 (NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET below).
 // VP9, 8 bits: 720p to 2160p, tiles, hidden frames, error resilient: every picture as libvpx's.
-// VP9, 10 bits: pictures with references come out wrong without an error, so it is refused.
+// VP9, 10 bits: the same, once the picture setup names the depth of the references (NVDEC_BLACKWELL_VP9_REF_DEPTH below).
+// VP9, 12 bits: not measured (VideoToolbox's clients here cannot ask for it), refused.
 // AV1: key frames are right and so are pictures up to about three 128x128 superblocks wide; wider ones with references mostly
 // end in error status 5 (not always the same ones), cause unknown. Not for use.
 #pragma once
 // Blackwell only, in no public header (clc9b0.h ends at 0x4d8). The engine wrote 8 bytes per pixel of picture width into it.
 #define NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET 0x000004dcu
 #define NVDEC_BLACKWELL_LINE_BUF_SIZE(w) ((size_t)(w) * 16)
+// Blackwell only: nvdec_vp9_pic_s byte 67 (reserved1[2]), bits 2 to 5, is the bit depth of the references minus 8. With 0 the engine
+// writes 10-bit pictures but reads the references as 8-bit ones, byte for byte. Found by trying the reserved bits: of bits 24 to 31
+// of the word at 64, 2 and 3 (values 1 and 2) make a 10-bit copy of a picture exact, 4 and 5 (4 and 8) end in status 0x10, the
+// others change nothing.
+#define NVDEC_BLACKWELL_VP9_REF_DEPTH_BYTE 2
+#define NVDEC_BLACKWELL_VP9_REF_DEPTH(depth) ((unsigned char)(((depth) - 8) << 2))
 #define NVDEC_CLASS_GA10X 0xc7b0u
 #define NVDEC_CLASS_ADA 0xc9b0u
 #define NVDEC_CLASS_BLACKWELL 0xcfb0u

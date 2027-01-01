@@ -34,7 +34,10 @@ arm("H.264 keeps Blackwell's layout", 'gob_layout_for(rm_class(rm, RM_CLS_NVDEC)
 arm("Blackwell alone gets the line buffer the public headers do not know, freed with the others",
     'if (d->blackwell) chan_mthd(c, 0, NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET, 1, hi(d->lines.gpu));' in vp9 and 'if (d->blackwell) BUF(NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET' in av1
     and all(s.count('&d->lines') == 2 for s in (av1, vp9)) and '#define NVDEC_BLACKWELL_SET_LINE_BUF_OFFSET 0x000004dcu' in (V/'src/nvdec_class.h').read_text())
-arm("Blackwell refuses 10-bit VP9 before it opens a channel", 0 < vp9.index('if (d->blackwell && bit_depth > 8)') < vp9.index('chan_create('))
+arm("Blackwell refuses VP9 of more than 10 bits before it opens a channel", 0 < vp9.index('if (d->blackwell && bit_depth > 10)') < vp9.index('chan_create('))
+arm("Blackwell is told the bit depth of VP9's references, and only Blackwell", vp9.count('reserved1') == 1 and
+    'if (d->blackwell) ps->reserved1[NVDEC_BLACKWELL_VP9_REF_DEPTH_BYTE] = NVDEC_BLACKWELL_VP9_REF_DEPTH(f->bit_depth);' in vp9
+    and '#define NVDEC_BLACKWELL_VP9_REF_DEPTH(depth) ((unsigned char)(((depth) - 8) << 2))' in (V/'src/nvdec_class.h').read_text())
 arm("an AV1 error on Blackwell is reported, not hidden behind the previous picture", 'if (d->blackwell && st->error_status)' in av1)
 arm("registration: Blackwell stays H.264-only; VP9 and AV1 each have a switch, also in the plugin's own registration",
     'const bool h264Only = gNvencvtGpu == 4 || avcOnly;' in reg and '(!h264Only || blackwellVp9) && !getenv("NVENCVT_NO_VP9DEC")' in reg
@@ -42,5 +45,5 @@ arm("registration: Blackwell stays H.264-only; VP9 and AV1 each have a switch, a
     and 'nvdec_blackwell_optin(getenv("NVENCVT_BLACKWELL_VP9DEC"))' in reg)
 arm("NEG: HEVC, MPEG and the other codecs are still gated by h264Only", reg.count('!h264Only') >= 3)
 print("""Measured on an RTX 5080: VP9 8-bit bit-exact (see nvdec_class.h). OPEN: AV1 pictures with references wider than about 512
-pixels, 10-bit VP9.""")
+pixels, VP9 beyond 10 bits.""")
 print("FAILED" if F else "all ok"); sys.exit(1 if F else 0)

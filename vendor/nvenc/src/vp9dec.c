@@ -25,7 +25,7 @@ int vp9dec_open(Vp9Dec *d, Rm *rm, unsigned maxW, unsigned maxH, int bit_depth)
     d->turing = cls == 0xc4b0;
     d->blackwell = nvdec_class_blackwell(cls);
     d->gobY = d->gobC = GOB_TURING;   // also on Blackwell (measured, nvdec_class.h)
-    if (d->blackwell && bit_depth > 8) { fprintf(stderr, "vp9dec: no %d-bit VP9 on this GPU's NVDEC (class 0x%x)\n", bit_depth, cls); return -1; }
+    if (d->blackwell && bit_depth > 10) { fprintf(stderr, "vp9dec: no %d-bit VP9 on this GPU's NVDEC (class 0x%x)\n", bit_depth, cls); return -1; }
     d->pitch = (size_t)d->maxW * (size_t)d->bps;
     for (int i = 0; i < 8; i++) d->ref[i] = -1;
     vp9_init(&d->st);
@@ -291,6 +291,7 @@ int vp9dec_frame(Vp9Dec *d, const uint8_t *buf, size_t n)
     for (int i = 0; i < 2; i++) ps->mbModeLfDelta[i] = (char)d->st.lf_mode_deltas[i];
     ps->v1.Vp9FltAboveOffset = (unsigned)(d->flt_above >> 8);
     ps->v1.bit_depth = (unsigned)f->bit_depth;
+    if (d->blackwell) ps->reserved1[NVDEC_BLACKWELL_VP9_REF_DEPTH_BYTE] = NVDEC_BLACKWELL_VP9_REF_DEPTH(f->bit_depth);
 
     Chan *c = &d->chan;
     chan_rewind(c);
