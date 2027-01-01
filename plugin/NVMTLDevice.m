@@ -3353,6 +3353,7 @@ static BOOL nvmtl_family_answer(NSInteger f, BOOL yes, const char *why)
 #import "NVMTLLibraryLoad.m"
 #import "NVMTLGL.m"
 #import "NVMTLGLVBlank.m"
+#import "NVMTLGLPresent.m"
 #import "NVMTLEmbedded.m"
 #import "NVMTLMetal4.m"
 #import "NVMTLVendorCompiler.m"
