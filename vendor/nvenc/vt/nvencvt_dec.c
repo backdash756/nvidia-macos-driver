@@ -799,6 +799,15 @@ static OSStatus decode_mpeg4(DState *s, VTVideoDecoderFrame frame, const uint8_t
     return res;
 }
 
+// one H.264 sample (an access unit) through the decoder; < 0 = error (lock held)
+static int h264_sample(DState *s, const uint8_t *p, size_t len)
+{
+    int r = 0; size_t pos = 0, n; const uint8_t *nal;
+    while (r >= 0 && h264_next_lenpfx(p, len, s->nalLen, &pos, &nal, &n)) { int q = h264dec_nal(&s->dec, nal, n); if (q) r = q; }
+    if (r >= 0) { int q = h264dec_flush(&s->dec); if (q) r = q; }
+    return r;
+}
+
 static OSStatus d_decodeFrame(VTVideoDecoderRef o, VTVideoDecoderFrame frame, CMSampleBufferRef sb, VTDecodeFrameFlags flags, VTDecodeInfoFlags *info)
 {
     DState *s = dstate(o);
@@ -829,9 +838,7 @@ static OSStatus d_decodeFrame(VTVideoDecoderRef o, VTVideoDecoderFrame frame, CM
     }
     int r = 0;
     if (!res) {
-        size_t pos = 0; const uint8_t *nal; size_t n;
-        while (r >= 0 && h264_next_lenpfx((const uint8_t *)p, len, s->nalLen, &pos, &nal, &n)) { int q = h264dec_nal(&s->dec, nal, n); if (q) r = q; }
-        if (r >= 0) { int q = h264dec_flush(&s->dec); if (q) r = q; }   // one sample is one access unit
+        r = h264_sample(s, (const uint8_t *)p, len);
         if (r < 0) res = kVTVideoDecoderBadDataErr;
         // completed frames: normally one; a non-paired field before it adds another, of which only the newest is emitted
         int got = 0;
@@ -947,6 +954,8 @@ __attribute__((visibility("default"))) OSStatus NVDecVT_CreateInstance(FourCharC
     return noErr;
 }
 
+#include "nvencvt_choice.h"
+
 // The NVDEC class of this GPU (0 = none): the decoders ask RM for it once per process, when they register. GA10x (0xc7b0,
 // RTX 30) and Ada (0xc9b0) have AV1; Turing (0xc4b0) and GA100 (0xc6b0) have none.
 static int gNvdecClass = -1;
@@ -996,6 +1005,14 @@ static OSStatus nvdecvt_register(int rating, bool avcOnly)
     if (!av1Vp9Only && !getenv("NVENCVT_NO_HEV1")) { OSStatus s3 = reg(CODEC_AVC3, info, (void *)NVDecVT_CreateInstance); DLOG("registered %s for avc3 -> %d", DECODER_ID, (int)s3); }
     CFRelease(info);
     DLOG("registered %s -> %d (rating %d)", DECODER_ID, (int)st, rating);
+    if (avcOnly && choice_wanted() && choice_find_regular()) {   // above ours, which takes what it leaves (nvencvt_choice.h)
+        const int above = rating + 10; CFNumberRef nc = CFNumberCreate(NULL, kCFNumberIntType, &above);
+        const void *vc[] = { CFSTR(DECODER_ID_CHOICE), CFSTR("NVDEC - H.264 - regular decoder, ours where it cannot"), nc, kCFBooleanTrue };
+        CFDictionaryRef ic = CFDictionaryCreate(NULL, k, vc, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const OSStatus sc = reg(kCMVideoCodecType_H264, ic, (void *)choice_create);
+        CFRelease(ic); CFRelease(nc);
+        DLOG("registered %s -> %d (rating %d)", DECODER_ID_CHOICE, (int)sc, above);
+    }
     if (avcOnly && !blackwellVp9) {
         CFRelease(nr);
         return st;
