@@ -823,6 +823,13 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     enum { kPriorDone = 0, kPriorLate = 1, kPriorStuck = 2 };
     uint64_t flipWaitUs();
     int priorFlipState();
+    // The primary surface of the last accepted submit, its mode, and whether it was a present: what a
+    // faulted head needs to take presents again once NVKMS reports that flip complete (recoverSubmission).
+    struct NvKmsKapiSurface *fPendingFront = nullptr;
+    struct NvKmsKapiDisplayMode fPendingMode = {};
+    bool fPendingFrame = false;
+    unsigned fFaultRecoveries = 0, fFaultRetries = 0;
+    bool recoverSubmission();
     void publishFlipWait();
     unsigned fRejected = 0;     // commits NVKMS refused on this head, for NVRMRejectedCommits
     uint64_t fEnableAbs = 0;    // when enableController ran, for the first-primary-flip timing line
@@ -2429,6 +2436,34 @@ int NVRMNVDAFramebuffer::priorFlipState()
     if (ns / 1000 >= kFlipStuckUs) return kPriorStuck;
     return kPriorLate;
 }
+// A flip that missed kFlipStuckUs faults the head, and nothing cleared that before a reboot: after a hot-plug, whose mode
+// sets hold every head's flips for seconds, one display refused every present and every mode until then. The fault ends
+// here, on proof only: NVKMS says the very flip that faulted is complete. Nothing is submitted while the head is faulted,
+// so the completion slot read here is still that flip's. Call with the display gate held. True = the head takes presents.
+bool NVRMNVDAFramebuffer::recoverSubmission()
+{
+    if (!fSubmissionFaulted) return true;
+    if (!fKms || !fDev || !fSubmissionSeen || !fPendingFront) return false;
+    NvBool pending = NV_TRUE;
+    const bool known = fKms->getFlipPendingStatus(fDev, fHead, NVKMS_KAPI_LAYER_PRIMARY_IDX, &pending);
+    // A mode set that faulted after NVKMS took it left this object describing the old mode; that fault stays.
+    const bool consistent = memcmp(&fPendingMode, &fMode, sizeof fMode) == 0 &&
+                            (fPendingFrame || fPendingFront == (fFrontSurf ? fFrontSurf : fSurf));
+    uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - fFlipSubmitAbs, &ns);
+    if (!known || pending || !consistent) {
+        if (++fFaultRetries <= 4 || (fFaultRetries % 1024) == 0)
+            FBLOG("head %u stays faulted: status %u pending %u same mode %u, %llu ms since its submit (try %u)", fHead,
+                  (unsigned)known, (unsigned)pending, (unsigned)consistent, (unsigned long long)(ns / 1000000), fFaultRetries);
+        return false;
+    }
+    fFrontSurf = fPendingFront;   // on the panel now, so the flip cache must not evict it
+    fSubmissionFaulted = false;
+    fFaultRecoveries++;
+    FBLOG("head %u recovered: the flip that faulted it is complete (seen %llu ms after its submit, recovery #%u)", fHead,
+          (unsigned long long)(ns / 1000000), fFaultRecoveries);
+    setProperty("NVRMFaultRecoveries", (unsigned long long)fFaultRecoveries, 32);
+    return true;
+}
 // The accelerator bounds its own wait for a flip in flight by the same period (NVAccel reads this when it has to wait).
 void NVRMNVDAFramebuffer::publishFlipWait()
 {
@@ -2582,6 +2617,9 @@ NvBool NVRMNVDAFramebuffer::submitConfig(struct NvKmsKapiRequestedModeSetConfig 
     fTracePending = sequence;
     fTracePendingSurface = sequence ? selected : nullptr;
     fFlipSubmitAbs = submit0;
+    fPendingFront = cfg->headRequestedConfig[fHead].layerRequestedConfig[NVKMS_KAPI_LAYER_PRIMARY_IDX].config.surface;
+    fPendingMode = cfg->headRequestedConfig[fHead].modeSetConfig.mode;
+    fPendingFrame = frame;
     // Initial acceptance permits console handoff, never surface retirement. The owned boot surface remains pinned.
     if (bootstrap || !gFlipLatch) return NV_TRUE;
     if (nvrmFlipLatchMode(gFlipLatch, gFlipLatchAuto, flipWaitUs() * 800ull) == 2) { OSIncrementAtomic((volatile SInt32 *)&gFlipLatchDeferred); return NV_TRUE; }
@@ -2673,6 +2711,7 @@ bool NVRMNVDAFramebuffer::reflip()
 {
     NVRMDisplayGate gate; if (!gate.valid()) return false;
     if (!fKms || !fDev || !fSurf) return false;
+    if (!recoverSubmission()) return false;
     struct NvKmsKapiSurface *front = fFrontSurf ? fFrontSurf : fSurf;
     struct NvKmsKapiRequestedModeSetConfig *cfg =
         (struct NvKmsKapiRequestedModeSetConfig *)IOMalloc(sizeof *cfg);
@@ -4167,7 +4206,7 @@ int NVRMNVDAFramebuffer::dtIndex(IODisplayModeID id) const
 IOReturn NVRMNVDAFramebuffer::switchMode(IODisplayModeID id, const struct NvKmsKapiDisplayMode &m, NvU32 w, NvU32 h, UInt32 transform)
 {
     NVRMDisplayGate gate; if (!gate.valid()) return kIOReturnNoMemory;
-    if (fSubmissionFaulted) return kIOReturnNotReady;
+    if (!recoverSubmission()) return kIOReturnNotReady;
     if (!fKms || !fDev || !fMem || fConsoleAperture) return kIOReturnNotReady;
     NvU32 pitch = 0;
     if (!nvrmKmsRasterValid(w, h) || !nvrmKmsRasterValid(m.timings.hVisible, m.timings.vVisible) ||
@@ -5350,7 +5389,7 @@ bool NVRMNVDAFramebuffer::flipToMemory(struct NvKmsKapiMemory *mem, unsigned w, 
                                    const NVRMVramRequest *copied)
 {
     NVRMDisplayGate gate(kDisplayGateFlip, fHead, link ? link->sequence : 0);
-    if (!gate.valid() || fSubmissionFaulted) return false;
+    if (!gate.valid() || !recoverSubmission()) return false;
     if (copied && (copied->handle != fMem || copied->phys != fPhys || copied->kva != fKva ||
                    copied->width != fW || copied->height != fH || copied->pitch != fPitch)) return false;
     unsigned long long bar1 = 0;
