@@ -429,7 +429,7 @@ static OSStatus d_startSession(VTVideoDecoderRef o, VTVideoDecoderSession sessio
     OSStatus st = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, 0, NULL, NULL, &count, &nalLen);
     if (st || !count) { DLOG("startSession: no H.264 parameter sets (%d)", (int)st); pthread_mutex_unlock(&s->lock); return kVTVideoDecoderBadDataErr; }
     s->nalLen = nalLen;
-    // size the session from the SPS (coded size), check what NVDEC on Ada decodes: 8-bit 4:2:0
+    // size the session from the SPS (coded size), check what NVDEC on Ada decodes: 8-bit 4:2:0 or monochrome
     H264Params *pp = calloc(1, sizeof *pp); int sps = -1;
     for (size_t i = 0; i < count; i++) {
         const uint8_t *ps; size_t n;
@@ -439,7 +439,9 @@ static OSStatus d_startSession(VTVideoDecoderRef o, VTVideoDecoderSession sessio
     if (sps < 0) { free(pp); pthread_mutex_unlock(&s->lock); return kVTVideoDecoderBadDataErr; }
     const H264Sps *sp = &pp->sps[sps];
     const unsigned W = (unsigned)(sp->pic_width_in_mbs_minus1 + 1) * 16, H = (unsigned)(sp->pic_height_in_map_units_minus1 + 1) * 16 * (2u - (unsigned)sp->frame_mbs_only_flag);
-    const bool ok = sp->chroma_format_idc == 1 && sp->bit_depth_luma_minus8 == 0 && sp->bit_depth_chroma_minus8 == 0 && W <= 4096 && H <= 4096;
+    // monochrome too: the engine writes the chroma plane as 128 (RTX 5080: 8 streams, every picture as ffmpeg's)
+    const bool ok = sp->chroma_format_idc <= 1 && sp->bit_depth_luma_minus8 == 0 && (sp->bit_depth_chroma_minus8 == 0 || !sp->chroma_format_idc) &&
+                    W >= 48 && W <= 4096 && H <= 4096;
     s->w = sp->width; s->h = sp->height;
     const bool full = sp->video_full_range_flag;
     DLOG("startSession: %dx%d (coded %ux%u) profile %d chroma %d depth %d %s", s->w, s->h, W, H, sp->profile_idc, sp->chroma_format_idc,
