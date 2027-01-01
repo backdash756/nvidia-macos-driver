@@ -2504,7 +2504,36 @@ int thread_call_enter(struct thread_call *call);
 struct NVIopAsync { void *pipe; IOService *fb; IOSurface *s; struct NVRMFlipRequest f; volatile SInt32 busy; struct thread_call *call;
                     IOSurface *next; struct NVRMFlipRequest nextF; NMFlickerLink trace, nextTrace; };
 static NVIopAsync gIopAs[kNvMaxFB];
-static SInt32 gIopAsyncRefuseRun;
+// Refusals are counted per head and turn the asynchronous swap off on that head only: one display whose flips fail after a
+// hot-plug used to take every other display to the synchronous swap for the rest of the boot. Sound synchronous flips in
+// a row arm the head again; each further switch-off doubles how many it takes, so a head that only refuses asynchronous
+// flips settles on the synchronous swap. debug.nvaccel_iop_async stays the master switch.
+static const unsigned kIopAsyncRearmFlips = 120;
+static struct NVIopAsyncHead { volatile SInt32 refuseRun, off, offCount, goodRun; } gIopAsHead[kNvMaxFB];
+static bool nvAccelIopAsyncAllowed(unsigned head)
+{
+    return gIopAsync && head < kNvMaxFB && !__atomic_load_n(&gIopAsHead[head].off, __ATOMIC_ACQUIRE);
+}
+static void nvAccelIopAsyncRefused(unsigned head)
+{
+    NVIopAsyncHead *h = &gIopAsHead[head];
+    if (OSIncrementAtomic(&h->refuseRun) + 1 < 3 || !OSCompareAndSwap(0, 1, (volatile UInt32 *)&h->off)) return;
+    __atomic_store_n(&h->goodRun, 0, __ATOMIC_RELEASE);
+    const SInt32 n = OSIncrementAtomic(&h->offCount) + 1;
+    ALOG("iop: head %u: 3 async refusals in a row -- synchronous flips on this head, which copy on refusal (switch-off #%d)", head, (int)n);
+}
+static void nvAccelIopSyncOutcome(unsigned head, bool shown)
+{
+    NVIopAsyncHead *h = &gIopAsHead[head];
+    if (!__atomic_load_n(&h->off, __ATOMIC_ACQUIRE)) return;
+    if (!shown) { __atomic_store_n(&h->goodRun, 0, __ATOMIC_RELEASE); return; }
+    const SInt32 offs = __atomic_load_n(&h->offCount, __ATOMIC_ACQUIRE);
+    const unsigned shift = offs < 1 ? 0 : offs > 11 ? 10 : (unsigned)offs - 1;
+    if ((unsigned)(OSIncrementAtomic(&h->goodRun) + 1) < (kIopAsyncRearmFlips << shift)) return;
+    __atomic_store_n(&h->refuseRun, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&h->off, 0, __ATOMIC_RELEASE);
+    ALOG("iop: head %u: %u synchronous flips in a row reached the panel -- asynchronous flips again", head, kIopAsyncRearmFlips << shift);
+}
 // WindowServer's next present waits here while the previous asynchronous flip is still on its way to the panel. It
 // waited in IOSleep(1) steps, each overshooting by a millisecond or more - a large slice of a 6.9 ms frame at 144 Hz,
 // where the desktop then ran near half the panel rate. The flip's worker wakes the waiter when it finishes; the busy
@@ -2566,7 +2595,7 @@ static void nvAccelIopAsyncRun(void *p0, void *)
         nmFlicker(NM_DIRECT_HELD, head, trace.sequence, trace.sid, e->f.kapiMemory, nullptr, 0, e->f.allocationCookie);
         ((OSObject *)s)->release();
     } else if (outcome == kNvFlipShown) {
-        gIopAsyncRefuseRun = 0;
+        __atomic_store_n(&gIopAsHead[head].refuseRun, 0, __ATOMIC_RELEASE);
         if (gIopFlipPrev[head]) {
             if (trace.sequence) nmFlicker(NM_ACCEL_RETIRE, head, trace.sequence, gIopFlipPrev[head]->getSurfaceID());
             ((OSObject *)gIopFlipPrev[head])->release();
@@ -2585,10 +2614,7 @@ static void nvAccelIopAsyncRun(void *p0, void *)
         OSAddAtomic64(1, &gCntIopAsyncRefused); OSAddAtomic64(1, &gCntIopFlipNo[7]);
         if (gIopFlipLogs < 8) { gIopFlipLogs++; ALOG("iop: async flip REFUSED (0x%x, flipResult %d) head %u -- that frame is not on the panel",
                                                      (unsigned)rr, e->f.flipResult, head); }
-        if (++gIopAsyncRefuseRun >= 3 && gIopAsync) {
-            gIopAsync = 0;
-            ALOG("iop: b89k 3 async refusals in a row -- debug.nvaccel_iop_async=0 (synchronous flip, which copies on refusal)");
-        }
+        nvAccelIopAsyncRefused(head);
         ((OSObject *)s)->release();
     }
     // A frame queued behind this flip follows it at once; otherwise the worker is free and the waiter is woken.
@@ -2702,7 +2728,7 @@ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pip
     struct NVRMFlipRequest f; nvSVZero(&f, sizeof f);
     f.version = NVRM_FLIP_ABI_VERSION; f.kapiMemory = kmem; f.allocationCookie = vm->fAllocationCookie; f.width = (unsigned)W; f.height = (unsigned)H; f.pitch = (unsigned)P;
     nmFlicker(NM_BACKING, head, trace.sequence, trace.sid, kmem, vm, 0, f.allocationCookie, cacheHit);
-    if (gIopAsync && pipe) return nvAccelIopAsyncStart(pipe, fb, head, s, &f, trace);
+    if (pipe && nvAccelIopAsyncAllowed(head)) return nvAccelIopAsyncStart(pipe, fb, head, s, &f, trace);
     if (!nvAccelIopWaitRender(s, head, trace)) {
         nmFlicker(NM_DIRECT_HELD, head, trace.sequence, trace.sid, kmem, nullptr, 0, f.allocationCookie);
         return true;
@@ -2713,6 +2739,7 @@ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pip
     nmFlicker(NM_FLIP_RETURN, head, trace.sequence, trace.sid, kmem, nullptr, trace.address, f.allocationCookie, static_cast<uint32_t>(rr));
     if (nvAccelFlipOutcome(rr) == kNvFlipKept) { OSAddAtomic64(1, &gCntIopLate); return true; }
     if (nvAccelFlipOutcome(rr) == kNvFlipAsleep) return true;   // display asleep: nothing to show, nothing to copy   // the frame on the panel stays
+    nvAccelIopSyncOutcome(head, rr == kIOReturnSuccess);
     if (rr != kIOReturnSuccess) {
         if (gIopFlipLogs < 8) { gIopFlipLogs++; ALOG("iop: flip REFUSED (0x%x, flipResult %d) head %u %llux%llu pitch %llu -- copying",
                                                      (unsigned)rr, f.flipResult, head, W, H, P); }
