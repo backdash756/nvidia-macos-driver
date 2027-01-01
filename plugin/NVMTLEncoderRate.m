@@ -5,6 +5,11 @@
 // handed to VideoToolbox. So the QP can be steered from outside: this wraps each encoder, notes the size of every picture and
 // sets Quality before the next one. Engine, submission and the one-session-per-process rule stay the library's own.
 //
+// More than one session in a process: a library holds one engine in its static variables and refuses a second StartSession. That
+// stays so. A session it refuses is offered to the copies of the library beside it (libnvenc_h264.2.dylib, .3.dylib; written by
+// custom/nvenc_sessions.py), each with variables, an RM client and an engine of its own, as another process would have. Without
+// copies, or when all are in use, the session is refused as before. NVMTL_NVENC_SESSIONS=1 leaves the copies alone.
+//
 // Without AverageBitRate nothing is steered (QP 23, or the client's Quality). NVMTL_NO_ENCODER_RATE hands out the library's
 // encoders unwrapped. Included by NVMTLEncoderQuery.m, which has the class tables.
 #include <math.h>
@@ -75,7 +80,7 @@ static void nver_coded(nver_control *c, int qp, double bits, bool key)
     c->started = true;
 }
 
-typedef struct { nveq_object library; double quality; nver_control c; } nver_encoder;   // `library` first, as nveq_library_encoder reads it
+typedef struct { nveq_object library; int codec; double quality; nver_control c; } nver_encoder;   // `library` first, as nveq_library_encoder reads it
 typedef struct { double bits; bool key; } nver_picture;
 static __thread nver_picture *nver_out;
 static OSStatus (*nver_emit)(void *, void *, OSStatus, uint32_t, CMSampleBufferRef);
@@ -188,13 +193,43 @@ static OSStatus nver_copy_supported(nveq_object o, CFDictionaryRef *out)
     *out = CFBridgingRetain(d);
     return noErr;
 }
+enum { NVER_IMAGES = 3, NVER_REFUSED = -12908 /* kVTCouldNotFindVideoEncoderErr: the library's answer to a second session */ };
+// The factory of copy `i` (1...) of the library, or NULL.
+static nveq_factory nver_image(int codec, int i)
+{
+    static nveq_factory found[NVEQ_CODECS][NVER_IMAGES];
+    static dispatch_once_t once[NVEQ_CODECS][NVER_IMAGES];
+    dispatch_once(&once[codec][i], ^{
+        const char *limit = getenv("NVMTL_NVENC_SESSIONS");
+        Dl_info d;
+        char path[1200];
+        if ((limit && atoi(limit) <= i) || !dladdr((const void *)gEQ.library[codec], &d) || !d.dli_fname || !d.dli_sname) return;
+        const size_t length = strlen(d.dli_fname), tail = strlen(".dylib");
+        if (length > 1100 || length < tail || strcmp(d.dli_fname + length - tail, ".dylib")) return;
+        snprintf(path, sizeof path, "%.*s.%d.dylib", (int)(length - tail), d.dli_fname, i + 1);
+        void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        void *f = h ? dlsym(h, d.dli_sname) : NULL;
+        if (f && f != (void *)gEQ.library[codec] && nver_note_sizes(f)) found[codec][i] = (nveq_factory)f;
+    });
+    return found[codec][i];
+}
 static OSStatus nver_start(nveq_object o, void *session, CMVideoDimensions size)
 {
     nver_encoder *s = gEQ.storage(o);
     s->c.pixels = (double)size.width * size.height;
     s->c.started = s->c.predicted = false;
     nver_reset(&s->c);
-    return gEQ.vtable(s->library)->encoder->start(s->library, session, size);
+    OSStatus st = gEQ.vtable(s->library)->encoder->start(s->library, session, size);
+    for (int i = 1; st == NVER_REFUSED && i < NVER_IMAGES; i++) {
+        nveq_factory f = nver_image(s->codec, i);
+        nveq_object e = NULL;
+        if (!f || f(s->codec == NVEQ_HEVC ? 'hvc1' : 'avc1', NULL, &e) || !e) continue;
+        if (gEQ.vtable(e)->encoder->start(e, session, size)) { CFRelease((CFTypeRef)e); continue; }
+        CFRelease((CFTypeRef)s->library);      // VideoToolbox starts an encoder before it sets any property on it: nothing to carry over
+        s->library = e;
+        st = noErr;
+    }
+    return st;
 }
 static double nver_seconds(CMTime t, double otherwise) { return CMTIME_IS_NUMERIC(t) && t.timescale > 0 ? (double)t.value / t.timescale : otherwise; }
 static OSStatus nver_encode(nveq_object o, void *frame, CVImageBufferRef image, CMTime pts, CMTime duration, CFDictionaryRef options, uint32_t *info)
@@ -236,6 +271,6 @@ static void nver_wrap(int codec, CFAllocatorRef a, nveq_object *o)
     nveq_object w = NULL;
     if (!noted[codec] || gEQ.derive(a, &nver_table, gEQ.class_id(), &w) || !w) return;
     nver_encoder *s = gEQ.storage(w);
-    *s = (nver_encoder){ .library = *o, .quality = nver_quality_for_qp(NVER_QP_DEFAULT) };
+    *s = (nver_encoder){ .library = *o, .codec = codec, .quality = nver_quality_for_qp(NVER_QP_DEFAULT) };
     *o = w;
 }
