@@ -76,8 +76,8 @@ enum NVRMDisplayGatePath : uint32_t {
 // thread counts again inside its outer one.
 static volatile SInt64 gGatePasses[kDisplayGatePaths], gGateWaitNs[kDisplayGatePaths], gGateHeldNs[kDisplayGatePaths];
 static volatile SInt64 gGateWaitMaxNs[kDisplayGatePaths], gGateHeldMaxNs[kDisplayGatePaths];
-static volatile SInt64 gGatePriorNs, gGatePriorMaxNs, gGateZeroNs, gGateZeroMaxNs;   // parts of the held time
-static volatile SInt64 gPriorFreeNs, gPriorFreeMaxNs;   // the same wait ahead of the gate, not held
+static volatile SInt64 gGatePriorNs, gGatePriorMaxNs;   // part of the held time
+static volatile SInt64 gPriorFreeNs, gPriorFreeMaxNs, gGateZeroNs, gGateZeroMaxNs;   // the same wait ahead of the gate; clearing VRAM: not held
 static volatile SInt64 gCntFlipHit, gCntFlipMiss;   // flip cache
 static void nvrmStatMax(volatile SInt64 *most, SInt64 value)
 {
@@ -99,12 +99,18 @@ public:
                              uint64_t presentSequence = 0)
         : lock(startLock()), path(operation), head(displayHead), present(presentSequence)
     {
+        enter();
+    }
+    ~NVRMDisplayGate() { leave(); }
+    // A pass may be split around work that needs nothing the gate protects; each part counts as a pass of its own.
+    void enter()
+    {
         if (!lock) return;
         entered = mach_absolute_time();
         IORecursiveLockLock(lock);
         acquired = mach_absolute_time();
     }
-    ~NVRMDisplayGate()
+    void leave()
     {
         if (!lock) return;
         const uint64_t leaving = mach_absolute_time();
@@ -5125,7 +5131,7 @@ static int nvrmfb_gate_stats_sysctl SYSCTL_HANDLER_ARGS
                          (long long)gGatePasses[i], (long long)gGateWaitNs[i] / 1000, (long long)gGateWaitMaxNs[i] / 1000,
                          (long long)gGateHeldNs[i] / 1000, (long long)gGateHeldMaxNs[i] / 1000);
     if (used < (int)sizeof text)
-        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero held_us=%lld/%lld; prior-flip free_us=%lld/%lld",
+        snprintf(text + used, sizeof text - (size_t)used, "prior-flip held_us=%lld/%lld; vram-zero free_us=%lld/%lld; prior-flip free_us=%lld/%lld",
                  (long long)gGatePriorNs / 1000, (long long)gGatePriorMaxNs / 1000, (long long)gGateZeroNs / 1000, (long long)gGateZeroMaxNs / 1000,
                  (long long)gPriorFreeNs / 1000, (long long)gPriorFreeMaxNs / 1000);
     return sysctl_handle_string(oidp, text, sizeof text, req);
@@ -5381,6 +5387,9 @@ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
         return false;
     }
 
+    // Nobody else knows this memory yet: it enters gAllocations and the reply below. Clearing 32 MB through BAR1 takes up
+    // to 6 ms, more than a frame at 180 Hz, so every display and the cursor go on meanwhile.
+    gate.leave();
     const uint64_t zero0 = mach_absolute_time();
     nvu_zero_wide(kva, (size_t)want);
     nvrmStatSince(zero0, &gGateZeroNs, &gGateZeroMaxNs);
@@ -5388,6 +5397,7 @@ bool NVRMNVDAFramebuffer::vramGrant(struct NVRMVramRequest *r)
     q[0] = 0x5A5AA5A5C0FFEE01ull;
     NvU64 back = q[0];
     q[0] = 0;
+    gate.enter();
     if (back != 0x5A5AA5A5C0FFEE01ull) {
         FBLOG("nvAllocVram(%llu): kva %s phys <phys> WROTE 0x5A5AA5A5C0FFEE01 AND READ 0x%llx — "
               "the aperture is not live; refusing to hand this out",
