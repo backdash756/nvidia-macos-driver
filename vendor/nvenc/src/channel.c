@@ -91,8 +91,10 @@ NV_STATUS chan_submit(Chan *c)
     c->gpPut = (c->gpPut + 1) % c->entries;
     c->segStart = c->cur;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    ((volatile AmpereAControlGPFifo *)c->userd.cpu)->GPPut = c->gpPut;
+    volatile AmpereAControlGPFifo *userd = (volatile AmpereAControlGPFifo *)c->userd.cpu;
+    userd->GPPut = c->gpPut;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    (void)userd->GPPut;   // posting read: USERD is card memory; rung before the write landed, the host saw the old GPPut and never came back
     *c->doorbell = c->token;
     return NV_OK;
 }
