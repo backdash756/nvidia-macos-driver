@@ -419,6 +419,7 @@ static NSDictionary *nvmtl_encoder_registration_info(NSString *ident, NSString *
         d[@"SupportedSelectionProperties"] = @{ @"EnableLowLatencyRateControl": @[ @YES, @NO ] };
     return d;
 }
+#import "NVMTLEncoderQuery.m"
 static void nvmtl_nvenc_register(void)
 {
     static dispatch_once_t once;
@@ -441,7 +442,7 @@ static void nvmtl_nvenc_register(void)
         void *fac = dlsym(h, "NVEncH264_CreateInstance");
         if (!fac) { nvlog("nvenc: %s has no NVEncH264_CreateInstance", path); return; }
         NSDictionary *info = nvmtl_encoder_registration_info(@"com.nvmtl.videoencoder.avc.nvenc", @"NVIDIA NVENC H.264");
-        int32_t st = reg('avc1', (__bridge CFDictionaryRef)info, fac);
+        int32_t st = reg('avc1', (__bridge CFDictionaryRef)info, nvmtl_encoder_query_factory(fac, false));
         nvlog("nvenc: H.264 encoder %s in %s (VTRegisterVideoEncoderWithInfo -> %d, rating 1000, %s)",
               st ? "NOT registered" : "REGISTERED", me, (int)st, path);
     });
@@ -675,7 +676,7 @@ static void nvmtl_nvenc_hevc_register(void)
         void *fac = dlsym(h, "NVEncHEVC_CreateInstance");
         if (!fac) { nvlog("nvenc: %s has no NVEncHEVC_CreateInstance", path); return; }
         NSDictionary *info = nvmtl_encoder_registration_info(@"com.nvmtl.videoencoder.hevc.nvenc", @"NVIDIA NVENC HEVC");
-        int32_t st = reg('hvc1', (__bridge CFDictionaryRef)info, fac);
+        int32_t st = reg('hvc1', (__bridge CFDictionaryRef)info, nvmtl_encoder_query_factory(fac, true));
         nvlog("nvenc: HEVC encoder %s in %s (VTRegisterVideoEncoderWithInfo -> %d, rating 1000, %s)",
               st ? "NOT registered" : "REGISTERED", me, (int)st, path);
     });
