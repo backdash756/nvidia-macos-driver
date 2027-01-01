@@ -53,6 +53,19 @@ check("a pointer picked between two buffers: both are loaded and the value is pi
 check("the same selection refused for a value it lost is rewritten alike", run("repair", sel, "native emitter: unknown SSA value %7")[1] == out)
 check("a store through the picked pointer leaves the function alone", run("repair", sel.replace("  ret <4", "  store <4 x i8> %v, ptr addrspace(2) %q\n  ret <4"), "selected pointer load type mismatch")[0] == 3)
 check("a volatile load leaves the function alone", run("repair", sel.replace("load <4", "load volatile <4"), "selected pointer load type mismatch")[0] == 3)
+MISMATCH = "native emitter: reinterpret load bit width mismatch Vector(Float, 4) (128) vs Vector(Int(32), 2) (64)"
+def uniform(t, index="3", mid=""):
+    return (f"define {t} @u(ptr addrspace(2) %b, i32 %i) {{\n  %p = getelementptr <4 x float>, ptr addrspace(2) %b, i32 {index}\n  %q = bitcast ptr addrspace(2) %p to ptr addrspace(2)\n{mid}"
+            f"  %v = load {t}, ptr addrspace(2) %q, align 8\n  ret {t} %v\n}}\n")
+rc, out = run("repair", uniform("<2 x i32>"), MISMATCH)
+check("an ivec2 in slot 3 of <4 x float> is loaded from its own slot 6", rc == 0 and re.search(r"(%\S+) = getelementptr <2 x i32>, ptr addrspace\(2\) %b, i32 6\n  %v = load <2 x i32>, ptr addrspace\(2\) \1, align 8", out), out)
+rc, out = run("repair", uniform("<2 x i32>", "%i"), MISMATCH)
+check("a slot chosen at run time is scaled", rc == 0 and re.search(r"(%\S+) = mul i32 %i, 2\n  (%\S+) = getelementptr <2 x i32>, ptr addrspace\(2\) %b, i32 \1\n  %v = load <2 x i32>, ptr addrspace\(2\) \2,", out), out)
+rc, out = run("repair", uniform("<3 x i32>"), MISMATCH)
+check("an ivec3 keeps the slot number: both strides are 16 bytes", rc == 0 and "getelementptr <3 x i32>, ptr addrspace(2) %b, i32 3\n" in out and " = mul " not in out, out)
+check("a load of the slot's own width is left alone", run("repair", uniform("<4 x i32>"), MISMATCH)[0] == 3)
+check("a volatile load of another width is left alone", run("repair", uniform("<2 x i32>").replace("load <", "load volatile <"), MISMATCH)[0] == 3)
+check("the refusal is one the rules know", subprocess.run([str(EXE), "knows", str(D / "t.ll"), MISMATCH]).returncode == 0)
 ms = ("define <4 x float> @m(ptr addrspace(1) %a, ptr addrspace(1) %b, i1 %c, i1 %one, <2 x i32> %p) {\nentry:\n  br i1 %c, label %l, label %r\nl:\n  br label %j\nr:\n  br label %j\nj:\n"
       "  %t = phi ptr addrspace(1) [ %a, %l ], [ %b, %r ]\n  br i1 %one, label %s, label %n\ns:\n  %x = tail call { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1) %t, <2 x i32> %p, i32 0, i32 1)\n  br label %e\n"
       "n:\n  %y = tail call { <4 x float>, i8 } @air.read_texture_2d_ms.v4f32(ptr addrspace(1) %t, <2 x i32> %p, i32 1, i32 1)\n  br label %e\ne:\n  %z = phi { <4 x float>, i8 } [ %x, %s ], [ %y, %n ]\n  %v = extractvalue { <4 x float>, i8 } %z, 0\n  ret <4 x float> %v\n}\n"

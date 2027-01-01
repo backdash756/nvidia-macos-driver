@@ -256,6 +256,42 @@ static BOOL nar_split_buffer_selects(NSMutableArray<NSString *> *f, NSString *ll
     return changed;
 }
 
+/* A load through an address counted in slots of another width: Apple's GL reaches a uniform as slot k of <4 x float> and
+ * loads its own type there, and for <2 x i32> and <3 x i32> (ivec2, uvec3, ...) the translator refuses the differing width.
+ * The load gets an address of its own counted in its own type: the same byte, and no byte more is read. A type whose
+ * stride does not divide the slot's is left alone. */
+static NSUInteger nar_stride(NSString *t) {
+    NSArray *m = nar_match(@"^(?:<([234]) x )?(i8|i16|i32|half|float)>?$", t); if (!m || [t hasPrefix:@"<"] != [t hasSuffix:@">"]) return 0;
+    const NSUInteger e = [m[2] isEqual:@"i8"] ? 1 : [m[2] isEqual:@"i16"] || [m[2] isEqual:@"half"] ? 2 : 4, n = [m[1] length] ? (NSUInteger)[m[1] integerValue] : 1;
+    return e * (n == 3 ? 4 : n);
+}
+static BOOL nar_load_in_own_type(NSMutableArray<NSString *> *f) {
+    NSMutableDictionary<NSString *, NSArray *> *slot = [NSMutableDictionary new]; NSMutableArray *out = [NSMutableArray new];
+    NSString *tag = nar_fresh_prefix(f, 0); NSUInteger serial = 0;
+    for (NSString *l in f) {
+        NSArray *m;
+        if ([l containsString:@" = getelementptr "] && (m = nar_match(@"^\\s*(%[\\w.$-]+) = getelementptr (?:inbounds )?(<[234] x \\w+>), (ptr addrspace\\([12]\\)) (%[\\w.$-]+), (i32|i64) (%[\\w.$-]+|\\d+)\\s*$", l)))
+            slot[m[1]] = @[ m[2], m[3], m[4], m[5], m[6] ];
+        else if ([l containsString:@" = bitcast ptr "] && (m = nar_match(@"^\\s*(%[\\w.$-]+) = bitcast (ptr addrspace\\([12]\\)) (%[\\w.$-]+) to (ptr addrspace\\([12]\\))\\s*$", l)) && [m[2] isEqual:m[4]] && slot[m[3]])
+            slot[m[1]] = slot[m[3]];
+        else if ([l containsString:@" = load <"] && (m = nar_match(@"^(\\s*%[\\w.$-]+ = load )(<[23] x (?:i32|float)>), ptr addrspace\\([12]\\) (%[\\w.$-]+)(, align \\d+.*)$", l)) && slot[m[3]]) {
+            NSArray *g = slot[m[3]]; const NSUInteger from = nar_stride(g[0]), to = nar_stride(m[2]);
+            if (from == 16 && to && from % to == 0 && ![g[0] hasPrefix:[m[2] substringToIndex:2]]) {
+                NSString *name = [NSString stringWithFormat:@"%@%lu", tag, (unsigned long)serial++], *index = g[4]; const NSUInteger times = from / to;
+                if (times > 1 && ![index hasPrefix:@"%"]) index = [NSString stringWithFormat:@"%lld", index.longLongValue * (long long)times];
+                else if (times > 1) { [out addObject:[NSString stringWithFormat:@"  %@i = mul %@ %@, %lu", name, g[3], index, (unsigned long)times]]; index = [name stringByAppendingString:@"i"]; }
+                [out addObject:[NSString stringWithFormat:@"  %@ = getelementptr %@, %@ %@, %@ %@", name, m[2], g[1], g[2], g[3], index]];
+                [out addObject:[NSString stringWithFormat:@"%@%@, %@ %@%@", m[1], m[2], g[1], name, m[4]]];
+                continue;
+            }
+        }
+        [out addObject:l];
+    }
+    if (!serial) return NO;
+    [f setArray:out];
+    return YES;
+}
+
 /* ---- AIR functions the translator has for some types only ----
  * rotate, mulhi, madhi, madsat, median3, clz, ctz, reverse_bits, extract/insert_bits, nextafter, ldexp and the pi-scaled
  * sine family are refused for vectors, for 8- and 16-bit or for 64-bit integers, or altogether. Each declaration in the
@@ -438,6 +474,7 @@ NSString *nvmtl_air_repair(NSString *ll, NSString *why) {
         return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_split_resource_phis(f, 2); });
     if ([why containsString:@"selected pointer load type mismatch"] || [why containsString:@"unknown SSA value"])   /* the second: a vector load through the same selection */
         return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_split_buffer_selects(f, ll); });
+    if ([why containsString:@"reinterpret load bit width mismatch"]) return nar_edit_functions(ll, ^BOOL(NSMutableArray *f) { return nar_load_in_own_type(f); });
     if ([why containsString:@"llvm.memmove."]) return nvmtl_air_split_memmove(ll);
     if (nar_match(@"(?:air\\.(?:fast_)?(?:rotate|clz|ctz|mul_hi|mad_hi|mad_sat|median3|extract_bits|insert_bits|nextafter|ldexp)\\.)|pi-scaled sine/cosine|owned OpBitReverse", why)) return nvmtl_air_define_missing(ll);
     if ([why containsString:@"owned ImageFetch violates its image"] && [ll containsString:@"_ms."]) {
@@ -454,6 +491,7 @@ NSString *nvmtl_air_repair(NSString *ll, NSString *why) {
 }
 int nvmtl_air_repair_knows(const char *why) {
     static const char *const known[] = { "sampler operand is a pointer whose exact sampler", "selected pointer load type mismatch", "unknown SSA value", "owned ImageFetch violates its image",
+        "reinterpret load bit width mismatch",
         "llvm.memmove.", "pi-scaled sine/cosine", "owned OpBitReverse", "air.rotate.", "air.clz.", "air.ctz.", "air.mul_hi.", "air.mad_hi.", "air.mad_sat.",
         "air.median3.", "air.extract_bits.", "air.insert_bits.", "air.nextafter.", "ldexp." };
     for (size_t i = 0; why && i < sizeof known / sizeof *known; i++) if (strstr(why, known[i])) return 1;
