@@ -28,6 +28,7 @@
 #include "nvmtl_tex_upload.h"
 #include "nvmtl_fetch_copy.h"
 #include "nvmtl_cmd_refusal.h"
+#include "nvmtl_spv_int_inputs.h"
 #include "nvmtl_loss.h"
 #include "nvmtl_multiview.h"
 #include "nvmtl_caps_query.h"
@@ -5288,6 +5289,18 @@ static VkFormat nvmtl_vertex_vkformat(uint32_t mtl, int kind)
     }
     return v;
 }
+/* A float attribute over 32-bit integers: the module with integer inputs there, or nil when there is none. */
+static NSData *nvmtl_vertex_int_module(const nvk_vertex_input *vin, const void *vs, size_t vn)
+{
+    uint8_t want[32] = {0}, kind[32]; int any = 0;
+    for (uint32_t k = 0; vin && k < vin->nattr && k < NVMTL_NVIN; k++) if (vin->attr[k].mtlfmt >= 32 && vin->attr[k].mtlfmt <= 39 && vin->attr[k].location < 32)
+        { want[vin->attr[k].location] = vin->attr[k].mtlfmt < 36 ? 1 : 2; any = 1; }
+    if (!any) return nil;
+    nvmtl_spv_input_kinds(vs, vn, kind); any = 0;
+    for (int l = 0; l < 32; l++) { if (kind[l] != 1) want[l] = 0; any |= want[l]; }
+    size_t n = 0; uint32_t *m = any ? nvmtl_spv_int_inputs((const uint32_t *)vs, vn / 4, want, &n) : NULL;
+    return m ? [NSData dataWithBytesNoCopy:m length:n * 4 freeWhenDone:YES] : nil;
+}
 static int nvmtl_vertex_input_build(const nvk_vertex_input *vin, const void *vs, size_t vn, VkVertexInputBindingDescription *vib, uint32_t *nvib,
                                     VkVertexInputAttributeDescription *via, uint32_t *nvia, VkVertexInputBindingDivisorDescriptionKHR *vdiv,
                                     uint32_t *ndiv, uint32_t *mask, uint32_t *dyn, uint32_t stv[32])
@@ -5897,6 +5910,8 @@ static int nvmtl_vk_pipeline_create_impl_lifetime_body(const void *vs, size_t vn
     VkVertexInputBindingDescription vib[NVMTL_NVIN]; VkVertexInputAttributeDescription via[NVMTL_NVIN]; uint32_t nvib = 0, nvia = 0;
     VkVertexInputBindingDivisorDescriptionKHR vdiv[NVMTL_NVIN]; uint32_t ndiv = 0;
     out->vin_dyn = 0;
+    NSData *vint = td ? nil : nvmtl_vertex_int_module(vin, vs, vn);
+    if (vint) { vdata = vint; vs = vdata.bytes; vn = vdata.length; }
     if (!td && nvmtl_vertex_input_build(vin, vs, vn, vib, &nvib, via, &nvia, vdiv, &ndiv, &out->vin_mask, &out->vin_dyn, out->vin_stride)) return -1;
     if (out->vin_dyn && !pvkCmdBindVertexBuffers2) { nvlog("apps-dyn pipeline: layout(s) %#x are MTLBufferLayoutStrideDynamic and "
         "vkCmdBindVertexBuffers2 is not loaded — REFUSED", out->vin_dyn); return -1; }
