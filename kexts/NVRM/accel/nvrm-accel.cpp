@@ -1856,7 +1856,11 @@ static bool nvSurfWaitReady(unsigned int id, bool discardOnTimeout)
     if (waited) {
         uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
         if ((int)(ns / 1000) > gSurfWaitMaxUs) gSurfWaitMaxUs = (int)(ns / 1000);
-        OSAddAtomic64(1, ready ? &gCntSurfWaits : &gCntSurfTimeouts);
+        const SInt64 before = OSAddAtomic64(1, ready ? &gCntSurfWaits : &gCntSurfTimeouts);
+        // The counter says how often a composite missed the bound, only a log time says when. First 16, then every 64th.
+        if (!ready && (before < 16 || ((before + 1) & 63) == 0))
+            ALOG("surface %u: GPU write not finished after %llu us (timeout #%lld) -- %s", id, (unsigned long long)(ns / 1000),
+                 (long long)before + 1, discardOnTimeout ? "going on without it" : "left pending");
     }
     return ready;
 }
@@ -2285,14 +2289,30 @@ static IOLock *nvSVStageLock(void)
     }
     return gNVSVStageLock;
 }
+static bool gNVSVStageScattered;   // the allocator handed out host-scattered pages: set once, under the stage lock
 static IOBufferMemoryDescriptor *nvSVStage(unsigned long long len)
 {
+    if (gNVSVStageScattered) return nullptr;
     if (gNVSVStageBuf && gNVSVStageBuf->getLength() >= len) return gNVSVStageBuf;
     if (len > (64ull << 20) || gNVSVStageBackoff) { if (gNVSVStageBackoff) gNVSVStageBackoff--; return nullptr; }
     const unsigned long long want = (len + 0xFFFFFull) & ~0xFFFFFull;
     IOBufferMemoryDescriptor *b = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut | kIOMemoryPhysicallyContiguous,
                                                                       (vm_size_t)want, PAGE_SIZE);
     if (b && b->prepare() != kIOReturnSuccess) { b->release(); b = nullptr; }
+    // Behind a system mapper (VT-d) kIOMemoryPhysicallyContiguous is contiguous for the device only. The pages are
+    // scattered in host memory, the caller's segment check below never passes, and up to 64 MB stayed wired unused.
+    // Asking for host-contiguous pages instead would mean a search for 32 MB of them with the accelerator lock held, and
+    // a CPU copy after it: the direct copy is one range for the GPU there anyway (see nvrm_pageoff.c).
+    if (b && want > PAGE_SIZE) {
+        IOByteCount run = 0;
+        if (!b->getPhysicalSegment(0, &run, kIOMemoryMapperNone) || run < want) {
+            ALOG("surfvram pageoff: staging buffer %llu B is scattered in host memory (first run %llu B) -- direct copies only",
+                 want, (unsigned long long)run);
+            gNVSVStageScattered = true;
+            b->complete(); b->release();
+            return nullptr;
+        }
+    }
     if (!b) {
         gNVSVStageNoBuf++; gNVSVStageBackoff = 1024;
         ALOG("surfvram pageoff: no %llu B physically contiguous staging buffer (miss %u) -- per-page copies for the next 1024", want, gNVSVStageNoBuf);
