@@ -72,6 +72,8 @@ static int nvmtl_busy_foreign(IOSurfaceRef s, NSUInteger p) { (void)s; (void)p; 
 static void nvmtl_busy_wait(IOSurfaceRef s, NSUInteger p) { (void)s; (void)p; busyWaits++; }
 static void nvmtl_frame_dump(const char *tag, void *base, size_t row, unsigned w, unsigned h) {}
 #define nvlog(...) ((void)0)
+#define OS_LOG_DEFAULT 0
+#define os_log_error(...) ((void)0)   // nvmtl_surface_out_failed only reports; its arguments are not evaluated here
 // helpers the capture path calls (NVMTLEventSync.m); WindowServer kernel marks are off here
 static BOOL nvmtl_ws_kernel_waits(void){return NO;}
 static void nvmtl_ws_mark(uint32_t sid,BOOL pending){(void)sid;(void)pending;}

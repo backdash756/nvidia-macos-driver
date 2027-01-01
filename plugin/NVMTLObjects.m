@@ -96,6 +96,7 @@ static NSArray *nvmtl_vertex_attributes_for(NVMTLFunction *fn);
 #include <malloc/malloc.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
+#include <os/log.h>
 static os_unfair_lock gManagedLock = OS_UNFAIR_LOCK_INIT;
 static NSHashTable *gManagedDirty;
 static _Atomic int gManagedAny;
@@ -1717,6 +1718,23 @@ static uint64_t nvmtl_host_pages_cookie(IOSurfaceRef s)
     static unsigned n; if (n++ < 6 || n % 2000 == 0) nvlog("G13 surface-in #%u: %ux%u surface %p seed %u uploaded", n, r->_i.w, r->_i.h, (void *)r->_surf, seed);
     }
 }
+// A surface that cannot be published fails its whole command buffer, and WindowServer answers every such failure as a GPU
+// restart. A release plugin writes no log of its own, so the reason goes to the system log: sizes, formats and ids only,
+// the first 16 and then every 4096th.
+static void nvmtl_surface_out_failed(NVMTLTexture *r, const char *why, BOOL dirtied, int marked, int rc, int kr) {
+    static atomic_ullong count;
+    const unsigned long long n = atomic_fetch_add(&count, 1) + 1;
+    if (n > 16 && (n & 0xFFF)) return;
+    const size_t p = (size_t)r->_plane;
+    const uintptr_t b0 = (uintptr_t)IOSurfaceGetBaseAddress(r->_surf), bp = (uintptr_t)IOSurfaceGetBaseAddressOfPlane(r->_surf, p);
+    os_log_error(OS_LOG_DEFAULT, "nvmtl surface-out #%{public}llu refused: %{public}s | surface %{public}u plane %{public}zu of %{public}zu "
+        "format 0x%{public}x %{public}zux%{public}zu row %{public}zu element %{public}zu offset %{public}lld alloc %{public}zu mapped %{public}d | "
+        "image %{public}ux%{public}u bpp %{public}u pixel format %{public}lu | vram %{public}d dirtied %{public}d mark %{public}d rc %{public}d kr 0x%{public}x",
+        n, why, (unsigned)IOSurfaceGetID(r->_surf), p, IOSurfaceGetPlaneCount(r->_surf), (unsigned)IOSurfaceGetPixelFormat(r->_surf),
+        IOSurfaceGetWidthOfPlane(r->_surf, p), IOSurfaceGetHeightOfPlane(r->_surf, p), IOSurfaceGetBytesPerRowOfPlane(r->_surf, p),
+        IOSurfaceGetBytesPerElementOfPlane(r->_surf, p), b0 && bp ? (long long)(bp - b0) : -1LL, IOSurfaceGetAllocSize(r->_surf), b0 ? 1 : 0,
+        r->_i.w, r->_i.h, (unsigned)r->_i.bpp, (unsigned long)r->_fmt, (int)r->_vramOn, (int)dirtied, marked, rc, (unsigned)kr);
+}
 - (BOOL)nvmtlSurfaceOut { return [self nvmtlSurfaceOutDirtied:NO]; }
 // A re-mark after the commit's (nvmtlSurfaceOutDirtied:) that found the accelerator lock taken is retried here, off the
 // completion thread: a CPU lock that paged the surface off between the commit's two marks would otherwise leave its
@@ -1751,7 +1769,7 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
     NVMTLTexture *r = _parent ? _parent : self;
     if (!r->_surf) return YES;
     @synchronized (nvmtl_surface_sync(r)) {
-    if (![r nvmtlSurfaceCopyable]) { nvtrace("SURFOUT surf %u %ux%u NOT copyable", (unsigned)IOSurfaceGetID(r->_surf), r->_i.w, r->_i.h); return NO; }
+    if (![r nvmtlSurfaceCopyable]) { nvtrace("SURFOUT surf %u %ux%u NOT copyable", (unsigned)IOSurfaceGetID(r->_surf), r->_i.w, r->_i.h); nvmtl_surface_out_failed(r, "not copyable", dirtied, 0, 0, 0); return NO; }
     nvtrace("SURFOUT surf %u %ux%u vramOn %d t=%llu", (unsigned)IOSurfaceGetID(r->_surf), r->_i.w, r->_i.h, (int)r->_vramOn,
             (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
     const int marked = !r->_vramOn ? -1 : dirtied ? nvmtl_vk_surface_dirty_try((uint32_t)IOSurfaceGetID(r->_surf), (uint32_t)r->_plane)
@@ -1767,7 +1785,8 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     uint32_t lockopt = nvmtl_noseed() ? kIOSurfaceLockReadOnly : 0;
     uint32_t lockSeed = 0;
-    if (IOSurfaceLock(r->_surf, lockopt, &lockSeed) != kIOReturnSuccess) { nvlog("G13 surface-out: IOSurfaceLock FAILED"); return NO; }
+    const IOReturn locked = IOSurfaceLock(r->_surf, lockopt, &lockSeed);
+    if (locked != kIOReturnSuccess) { nvlog("G13 surface-out: IOSurfaceLock FAILED"); nvmtl_surface_out_failed(r, "lock failed", dirtied, marked, 0, locked); return NO; }
     void *base = IOSurfaceGetBaseAddressOfPlane(r->_surf, (uint32_t)r->_plane);
     size_t row = IOSurfaceGetBytesPerRowOfPlane(r->_surf, (uint32_t)r->_plane);
     int rc = -1;
@@ -1786,7 +1805,7 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
         nvmtl_ps_record(&g_ps, (uint32_t)IOSurfaceGetID(r->_surf), cookie, (uint32_t)r->_plane, lockSeed, seed, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         os_unfair_lock_unlock(&g_ps_lock);
     }
-    if (rc || unlocked != kIOReturnSuccess) { nvlog("G13 surface-out: readback FAILED (%ux%u)", r->_i.w, r->_i.h); return NO; }
+    if (rc || unlocked != kIOReturnSuccess) { nvlog("G13 surface-out: readback FAILED (%ux%u)", r->_i.w, r->_i.h); nvmtl_surface_out_failed(r, "readback failed", dirtied, marked, rc, unlocked); return NO; }
     r->_surfSeed = seed; r->_surfSynced = YES;
     r->_surfGen = r->_vramOn ? r->_surfGen : nvmtl_vram_gen(r->_surf, r->_plane);
     if (r->_vramOn && !lockopt) nvmtl_vram_tag_set(r->_surf, r->_plane, seed);
