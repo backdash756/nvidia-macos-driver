@@ -131,6 +131,59 @@ static nvmtl_promote_uniform_fn xlate_promote_uniform;
 typedef int (*nvmtl_tile_rewrite_fn)(const char *, uint32_t, uint32_t, uint32_t, uint8_t **, size_t *, char *, size_t);
 static nvmtl_tile_rewrite_fn xlate_tile_rewrite;
 
+/* ---- repairs for modules the translator refuses (nvmtl_air_repair.h) ----
+ * The three entry points that make a shader's SPIR-V go through these wrappers, so a shader and its sampler, constant and
+ * threadgroup variants are all repaired alike. The translator sees the application's own text first; only a refusal one of
+ * the rules knows, or a result with more than twice the source's texture reads, is translated again from the rewritten
+ * text. A repaired text the translator refuses too leaves the first answer standing. NVMTL_AIR_REPAIR=0 turns it off. */
+static nvmtl_translate_fn xlate_plain;
+static nvmtl_sampler_fn xlate_sampler_plain;
+static nvmtl_fc_fn xlate_fc_plain;
+static int nvmtl_air_repair_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("NVMTL_AIR_REPAIR"); on = !(e && !strcmp(e, "0")); }
+    return on;
+}
+static int nvmtl_translate_repairing(const char *ll, uint8_t **out, size_t *len, char *err, size_t cap,
+                                     int (^run)(const char *, uint8_t **, size_t *, char *, size_t)) {
+    const int rc = run(ll, out, len, err, cap);
+    if (!nvmtl_air_repair_on() || !ll || !xlate_free) return rc;
+    if (rc == 0 && !strstr(ll, " = phi ptr addrspace(2) ")) return rc;
+    if (rc != 0 && !nvmtl_air_repair_knows(err)) return rc;
+    @autoreleasepool {
+        NSString *text = nil, *fixed = nil; NSUInteger before = 0;
+        if (rc != 0) { text = [[NSString alloc] initWithUTF8String:ll]; fixed = nvmtl_air_repair(text, [[NSString alloc] initWithUTF8String:err]); }
+        else if ((before = nvmtl_spirv_texture_reads(*out, *len)) > 8) {
+            text = [[NSString alloc] initWithUTF8String:ll];
+            if (before > 2 * nvmtl_air_texture_reads(text)) fixed = nvmtl_air_pair_selects(text);
+        }
+        if (!fixed) return rc;
+        uint8_t *spv = NULL; size_t n = 0; char why[512] = { 0 };
+        if (run(fixed.UTF8String, &spv, &n, why, sizeof why) != 0) {
+            nvlog("air repair: the rewritten text was refused as well: %s", why); return rc;
+        }
+        const NSUInteger after = nvmtl_spirv_texture_reads(spv, n);
+        if (rc == 0) { if (after >= before) { xlate_free(spv, n); return rc; } xlate_free(*out, *len); }
+        else if (cap) err[0] = 0;
+        *out = spv; *len = n;
+        nvlog("air repair: %s (%lu -> %lu texture reads)", rc ? "a refused shader translates" : "each texture is read with its own sampler only",
+              (unsigned long)before, (unsigned long)after);
+        return 0;
+    }
+}
+static int nvmtl_xlate_repairing(const char *ll, const char *stage, uint8_t **out, size_t *len, char *err, size_t cap) {
+    return nvmtl_translate_repairing(ll, out, len, err, cap, ^int(const char *t, uint8_t **o, size_t *n, char *e, size_t c) {
+        return xlate_plain(t, stage, o, n, e, c); });
+}
+static int nvmtl_xlate_sampler_repairing(const char *ll, const char *stage, const char *json, uint8_t **out, size_t *len, char *err, size_t cap) {
+    return nvmtl_translate_repairing(ll, out, len, err, cap, ^int(const char *t, uint8_t **o, size_t *n, char *e, size_t c) {
+        return xlate_sampler_plain(t, stage, json, o, n, e, c); });
+}
+static int nvmtl_xlate_fc_repairing(const char *ll, const char *stage, const uint32_t *idx, const uint32_t *sizes, const uint8_t *const *payloads, size_t count,
+                                    uint8_t **out, size_t *len, char *err, size_t cap) {
+    return nvmtl_translate_repairing(ll, out, len, err, cap, ^int(const char *t, uint8_t **o, size_t *n, char *e, size_t c) {
+        return xlate_fc_plain(t, stage, idx, sizes, payloads, count, o, n, e, c); });
+}
 static int nvmtl_xlate_ready(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -157,7 +210,7 @@ static int nvmtl_xlate_ready(void) {
         { extern int nvmtl_typed_dummies_wanted(void);
           if (h && strcmp(gXlateTag, "untagged") && nvmtl_typed_dummies_wanted()) strlcat(gXlateTag, "-td1", sizeof gXlateTag); }
         if (!h) { nvlog("translate: dlopen(%s): %s", NVMTL_XLATE_LIB, dlerror()); return; }
-        xlate = (nvmtl_translate_fn)dlsym(h, "nvmtl_translate");
+        xlate = xlate_plain = (nvmtl_translate_fn)dlsym(h, "nvmtl_translate");
         { char tid[1200];
           nvlog("translate: opened %s (cache tag %s)%s", nvmtl_image_ident((const void *)xlate, tid, sizeof tid), gXlateTag,
                 xlate ? "" : " - it has NO nvmtl_translate"); }
@@ -196,6 +249,10 @@ static int nvmtl_xlate_ready(void) {
           if (setcaps) setcaps(3u | 4u | (nvmtl_typed_dummies_wanted() ? 8u : 0u)); }
         if (!setcaps) nvlog("translate: no nvmtl_translate_set_caps in this translator — written textures stay R32f-declared (one channel)");
         if (!xlate) { nvlog("translate: no nvmtl_translate symbol"); return; }
+        xlate_sampler_plain = xlate_sampler; xlate_fc_plain = xlate_fc;
+        if (xlate_sampler) xlate_sampler = nvmtl_xlate_sampler_repairing;
+        if (xlate_fc) xlate_fc = nvmtl_xlate_fc_repairing;
+        xlate = nvmtl_xlate_repairing;
         nvlog("translate: in-process AIR->SPIR-V library loaded");
     });
     return xlate != NULL;
@@ -582,8 +639,15 @@ uint32_t nvmtl_air_text_flags(NSString *ll) {
     uint32_t f = NVMTL_AIRF_KNOWN;
     if ([ll rangeOfString:@"@air.dyld_lib_table"].location != NSNotFound) f |= NVMTL_AIRF_DYLD_TABLE;
     if ([ll rangeOfString:@"!\"air.intersection_function_table\""].location != NSNotFound) f |= NVMTL_AIRF_ISECT_TABLE;
+    if ([ll rangeOfString:@" = phi ptr addrspace(2) " options:NSLiteralSearch].location != NSNotFound) f |= NVMTL_AIRF_SAMPLER_PHI;
     if (keep) objc_setAssociatedObject(ll, NVMTL_AIRFLAGS_KEY, @(f), OBJC_ASSOCIATION_RETAIN);
     return f;
+}
+/* The cache name of a shader whose reads the repair may change: entries an older plugin stored for it are not served, and
+ * every other shader keeps its name, so nothing else is translated again. */
+static NSString *nvmtl_repair_cache_stage(NSString *ll, NSString *stage) {
+    if (!nvmtl_air_repair_on() || !ll || !(nvmtl_air_text_flags(ll) & NVMTL_AIRF_SAMPLER_PHI)) return stage;
+    return [stage stringByAppendingString:@".ar1"];
 }
 static NVMTLAirDigest *nvmtl_air_state(NSString *ll) {
     if (!ll) return nil;
@@ -1204,7 +1268,7 @@ NSData *nvmtl_compile_library_entry(NSData *air, NSString *ll, NSString *stage, 
     if (!air || !ll || !stage || !nvmtl_xlate_ready()) { if(error)*error=@"missing entry or translator"; return nil; }
     if (air.length >= 20 && *(const uint32_t *)air.bytes == 0x07230203u) return air;
         uint64_t t0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        NSString *spvp = nvmtl_spvcache_path(air, stage);
+        NSString *spvp = nvmtl_spvcache_path(air, nvmtl_repair_cache_stage(ll, stage));
         NSData *spvData = getenv("NVMTL_SPVCACHE_OFF") ? nil : nvmtl_cache_read(spvp);
         int hit = spvData.length >= 20 && *(const uint32_t *)spvData.bytes == 0x07230203u;
         uint8_t *spv = NULL; size_t spvn = 0; char err[512] = { 0 };
@@ -1311,7 +1375,7 @@ static void nvmtl_pre_run(void *ctx) {
             || (air.length >= 20 && *(const uint32_t *)air.bytes == 0x07230203u)
             || (nvmtl_air_text_flags(ll) & (NVMTL_AIRF_DYLD_TABLE | NVMTL_AIRF_ISECT_TABLE))) atomic_fetch_add(&gPreSkipped, 1);
         else {
-            NSString *file = getenv("NVMTL_SPVCACHE_OFF") ? nil : nvmtl_spvcache_path(air, stage);
+            NSString *file = getenv("NVMTL_SPVCACHE_OFF") ? nil : nvmtl_spvcache_path(air, nvmtl_repair_cache_stage(ll, stage));
             if (file && access(file.fileSystemRepresentation, F_OK) == 0) atomic_fetch_add(&gPreCached, 1);
             else {
                 NSString *why = nil;
@@ -2682,7 +2746,7 @@ NSData *nvmtl_translate_samplers_amp(NVMTLFunction *fn, NSDictionary *states, ui
     NSString *s=[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
     // The same variant is asked for whenever a pipeline state is made again with these shaders and samplers (RenderBox
     // makes one for each icon it draws, in a fresh process per app). Kept like the compute variants.
-    NSData *tail=[NSJSONSerialization dataWithJSONObject:@{@"stage":fn->_stage ?: @"",@"entry":fn->_fname ?: @"",@"key":s ?: @""} options:NSJSONWritingSortedKeys error:NULL];
+    NSData *tail=[NSJSONSerialization dataWithJSONObject:@{@"stage":nvmtl_repair_cache_stage(fn->_air, fn->_stage ?: @""),@"entry":fn->_fname ?: @"",@"key":s ?: @""} options:NSJSONWritingSortedKeys error:NULL];
     NVMTLAirDigest *airDigest=nvmtl_air_state(fn->_air);
     NSString *path=(airDigest && tail)?nvmtl_spvcache_path_air(airDigest,tail,@"sampler1"):nil;
     NSString *memoKey=path ?: ((airDigest && tail)?nvmtl_spvcache_memo_key_air(airDigest,tail,@"sampler1"):nil);
