@@ -6,8 +6,8 @@
 // FFmpeg does ("Error retrieving the supported property dictionary").
 //
 // The encoder made for that call never encodes, so it gets no engine: it hands the property calls to an encoder of the
-// library that is never started. Every other encoder is the library's own, untouched: one engine per process, and a real
-// second session is refused as before, which is what lets a client fall back to another encoder.
+// library that is never started. Every other encoder is the library's own, with its rate steered (NVMTLEncoderRate.m): one
+// engine per process, and a real second session is refused as before, which is what lets a client fall back to another encoder.
 //
 // The call is told from a session by its two return addresses: the factory runs below VTCompressionSessionCreate, and
 // that is called from VTCopySupportedPropertyDictionaryForEncoder itself. If a macOS release calls it in another way, the
@@ -60,11 +60,7 @@ static OSStatus nveq_encode(nveq_object o, void *frame, CVImageBufferRef image, 
     return NVEQ_NO_SESSION;
 }
 static OSStatus nveq_complete(nveq_object o, CMTime until) { (void)o; (void)until; return noErr; }
-static OSStatus nveq_copy_supported(nveq_object o, CFDictionaryRef *out)
-{
-    nveq_object e = nveq_library_encoder(o);
-    return gEQ.vtable(e)->encoder->copy_supported(e, out);
-}
+static OSStatus nver_copy_supported(nveq_object o, CFDictionaryRef *out);
 static OSStatus nveq_copy_property(nveq_object o, CFStringRef key, CFAllocatorRef a, void *out)
 {
     nveq_object e = nveq_library_encoder(o);
@@ -88,8 +84,10 @@ static const struct { uint32_t pad; nveq_base_class c; } __attribute__((aligned(
     .version = 1, .storage = sizeof(nveq_object), .invalidate = nveq_invalidate, .finalize = nveq_finalize,
     .describe = nveq_describe, .copy_property = nveq_copy_property, .set_property = nveq_set_property } };
 static const struct { uint32_t pad; nveq_encoder_class c; } __attribute__((aligned(8))) nveq_encoder = { 0, {
-    .version = 1, .start = nveq_start, .encode = nveq_encode, .complete = nveq_complete, .copy_supported = nveq_copy_supported } };
+    .version = 1, .start = nveq_start, .encode = nveq_encode, .complete = nveq_complete, .copy_supported = nver_copy_supported } };
 static const nveq_vtable nveq_table = { NULL, &nveq_base.c, &nveq_encoder.c };
+
+#include "NVMTLEncoderRate.m"
 
 static bool nveq_called_by(const void *address, const void *function)
 {
@@ -106,7 +104,11 @@ static __attribute__((noinline)) bool nveq_is_property_query(void)
 }
 static OSStatus nveq_create(int codec, uint32_t type, CFAllocatorRef a, nveq_object *out)
 {
-    if (!nveq_is_property_query()) return gEQ.library[codec](type, a, out);
+    if (!nveq_is_property_query()) {
+        const OSStatus made = gEQ.library[codec](type, a, out);
+        if (!made && *out) nver_wrap(codec, a, out);
+        return made;
+    }
     nveq_object e = NULL, o = NULL;
     OSStatus st = gEQ.library[codec](type, a, &e);
     if (st || !e) return st ? st : NVEQ_NO_SESSION;

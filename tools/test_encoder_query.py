@@ -33,6 +33,7 @@ EXPORT OSStatus VTCompressionSessionCreate(nveq_object *out) {
     if (r) { if (o) CFRelease((CFTypeRef)o); return r; }
     *out = o; return 0;
 }
+// the library's two properties and DataRateLimits (NVMTLEncoderRate.m)
 static int query_encode, query_quality;
 EXPORT OSStatus VTCopySupportedPropertyDictionaryForEncoder(CFDictionaryRef *d) {
     nveq_object o = NULL; OSStatus r = VTCompressionSessionCreate(&o); if (r) return r;
@@ -53,11 +54,11 @@ int main(int argc, char **argv) { @autoreleasepool {
     } else check("another factory is registered", (void *)registered == (void *)nveq_create_h264 && nvmtl_encoder_query_factory(library, true) == (void *)nveq_create_hevc);
     check("no library, no factory", nvmtl_encoder_query_factory(NULL, false) == NULL);
     CFDictionaryRef d = NULL; OSStatus r = VTCopySupportedPropertyDictionaryForEncoder(&d);
-    check("a query before any session", !r && d && CFDictionaryGetCount(d) == 2 && !alive && !engines); if (d) CFRelease(d);
+    check("a query before any session", !r && d && CFDictionaryGetCount(d) == (off ? 2 : 3) && !alive && !engines); if (d) CFRelease(d);
     if (!off) check("  it never encodes, and its properties are the library's", query_encode == NVEQ_NO_SESSION && query_quality == 7);
     check("a session gets the library's encoder and the engine", !between(&open_encoder) && gEQ.vtable(open_encoder) == &lv && engines == 1);
     for (int i = 0; i < 3; i++) { d = NULL; r = VTCopySupportedPropertyDictionaryForEncoder(&d);
-        check(off ? "switched off: a query during the session fails as before" : "a query during the session", off ? r == -12908 : !r && d && CFDictionaryGetCount(d) == 2); if (d) CFRelease(d); }
+        check(off ? "switched off: a query during the session fails as before" : "a query during the session", off ? r == -12908 : !r && d && CFDictionaryGetCount(d) == 3); if (d) CFRelease(d); }
     check("  it leaves the session and its engine alone", engines == 1 && alive == 1);
     nveq_object second = NULL; check("a real second session is refused", between(&second) == -12908 && alive == 1);
     uint32_t n = 0; check("  and the first still encodes", !gEQ.vtable(open_encoder)->encoder->encode(open_encoder, NULL, NULL, kCMTimeZero, kCMTimeZero, NULL, &n));
