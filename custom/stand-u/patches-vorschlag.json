@@ -1,0 +1,937 @@
+{
+ "basis": "3dbbec38503886232778369a658c9d61fdf9330b",
+ "hinweis": "Stand U. Commits liegen nur in nullmoth-teststand.bundle (claude/teststand-o). reference_commit beim Uebernehmen durch den echten Commit ersetzen. depends_on ist durch Anwenden auf die Basis geprueft; Namen ohne eigenen Eintrag sind Pflichtpatches aus custom/patches.json.",
+ "patches": [
+  {
+   "id": "NM-MODELIST",
+   "component": "NVRMFB",
+   "description": "read the display mode list once per burst of timings",
+   "depends_on": [],
+   "reference_commit": "c0f8b8dc807ed22873ae12141c98151404187707",
+   "patch_id": "9259a3fdd1ec78a401e4ceee0b85807079714ca1",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp"
+   ],
+   "tests": [
+    "test_a2d.py"
+   ],
+   "hardware_acceptance": "bestanden 2027-01-01, ein Hotplug-Durchgang",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0001-NM-MODELIST-read-the-display-mode-list-once-per-burs.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-ASYNC-PER-HEAD",
+   "component": "NVAccel",
+   "description": "refused swaps of one head leave the others asynchronous",
+   "depends_on": [],
+   "reference_commit": "c6d3687e1fd435a9011fef3505b383239b3bb7b4",
+   "patch_id": "185f60733e961d4b1d755c2f9b8f052ce909cec4",
+   "files": [
+    "kexts/NVRM/accel/nvrm-accel.cpp"
+   ],
+   "tests": [
+    "test_korrekturen.py"
+   ],
+   "hardware_acceptance": "bestanden 2027-01-01: 3 Ablehnungen, async blieb 1",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0002-NM-ASYNC-PER-HEAD-refused-swaps-of-one-head-leave-th.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-SURFACE-OUT-LOG",
+   "component": "NVMTL",
+   "description": "say which surface could not be published, and why",
+   "depends_on": [],
+   "reference_commit": "03a471e4d80d3071effcc9966561b023d541bc6d",
+   "patch_id": "f527020003ec6ace2eb0d6a4f65bbd439e4dbefe",
+   "files": [
+    "plugin/NVMTLObjects.m",
+    "tools/test_surface_publication.py"
+   ],
+   "tests": [
+    "test_protokoll.py",
+    "tools/test_surface_publication.py"
+   ],
+   "hardware_acceptance": "geladen, seither kein Ereignis",
+   "empfehlung": "uebernehmen als Diagnose",
+   "patch_datei": "patches/0003-NM-SURFACE-OUT-LOG-say-which-surface-could-not-be-pu.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-FAULT-RECOVER",
+   "component": "NVRMFB",
+   "description": "a faulted head recovers when its flip completes",
+   "depends_on": [],
+   "reference_commit": "e4075962bf68c2ef9c76f3fab9755a700fedd36c",
+   "patch_id": "854cf393fda68afefee5e043dc3147751c9c2934",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp"
+   ],
+   "tests": [
+    "test_korrekturen.py"
+   ],
+   "hardware_acceptance": "eingebaut, im Praxisfall nicht wirksam, Erfolg unbelegt",
+   "empfehlung": "nur zusammen mit NM-FAULT-RESET, vorlaeufig",
+   "patch_datei": "patches/0004-NM-FAULT-RECOVER-a-faulted-head-recovers-when-its-fl.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-FAULT-RESET",
+   "component": "NVRMFB",
+   "description": "switch a head off and on again when its flip never completes",
+   "depends_on": [
+    "NM-FAULT-RECOVER"
+   ],
+   "reference_commit": "e9a9361548e591a711c19df87089649cb589a1f4",
+   "patch_id": "8b9a9df61f7d90e6ff1ad79824512de5cf62bf18",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp",
+    "tools/test_flip_asleep.py",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "tests": [
+    "test_a2d.py",
+    "tools/test_flip_asleep.py",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "hardware_acceptance": "eingebaut, nicht ausgeloest, unbelegt",
+   "empfehlung": "vorlaeufig, Abnahme offen",
+   "patch_datei": "patches/0005-NM-FAULT-RESET-switch-a-head-off-and-on-again-when-i.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-STAGE-SCATTERED",
+   "component": "NVAccel",
+   "description": "no staging buffer where it cannot be used; log late composites",
+   "depends_on": [],
+   "reference_commit": "c1f511c847a15d622611a01a692aa72b8e4eb97c",
+   "patch_id": "657d9895af557bbbc032cd07c52b229b34abf312",
+   "files": [
+    "kexts/NVRM/accel/nvrm-accel.cpp"
+   ],
+   "tests": [
+    "test_geh.py"
+   ],
+   "hardware_acceptance": "bestanden 2027-01-01",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0006-NM-STAGE-SCATTERED-no-staging-buffer-where-it-cannot.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-PAGEOFF-IOVA",
+   "component": "NVRM",
+   "description": "copy a page-off per device address run behind an IOMMU",
+   "depends_on": [
+    "NM-IOMMU-DMA"
+   ],
+   "reference_commit": "1ead4f0e0f0f0398c2586207a61d1026de47338b",
+   "patch_id": "6661f77deb91e21c92c2bf4adfb1ec6ef733cc61",
+   "files": [
+    "kexts/NVRM/nvrm_pageoff.c",
+    "kexts/NVRM/nvrm_pageoff_runs.h"
+   ],
+   "tests": [
+    "test_f_pageoff.py",
+    "tools/test_nvrm_pageoff_lifecycle.c",
+    "tools/test_pageoff_hold.py"
+   ],
+   "hardware_acceptance": "bestanden 2027-01-01: 33177600 B in 2309 us statt 11,1 bis 11,7 ms",
+   "empfehlung": "uebernehmen, nur mit passendem SMCNvidiaGPU",
+   "patch_datei": "patches/0007-NM-PAGEOFF-IOVA-copy-a-page-off-per-device-address-r.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-GATE-STATS",
+   "component": "NVRMFB",
+   "description": "count display gate, prior flip, VRAM clear and flip cache",
+   "depends_on": [],
+   "reference_commit": "f1254162563ff9049d5191dc935b7cff3a8e0a5b",
+   "patch_id": "ca77700dbfc69eb1c91231be5772e13b6a454703",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "tests": [
+    "test_geh.py",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "hardware_acceptance": "bestanden 2027-01-01",
+   "empfehlung": "uebernehmen als Diagnose",
+   "patch_datei": "patches/0008-NM-GATE-STATS-count-display-gate-prior-flip-VRAM-cle.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-FLIP-WAIT-FREE",
+   "component": "NVRMFB",
+   "description": "wait for the prior flip ahead of the display gate",
+   "depends_on": [
+    "NM-FAULT-RESET",
+    "NM-GATE-STATS"
+   ],
+   "reference_commit": "8941f28c1286c9cc25ce31511fda5534242d3f22",
+   "patch_id": "49cb5578bc8566f58605a5798cf7d3de5f255b0a",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "tests": [
+    "test_ij.py",
+    "tools/test_flip_latch_counters.py"
+   ],
+   "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+   "empfehlung": "uebernehmen nach Langzeittest",
+   "patch_datei": "patches/0009-NM-FLIP-WAIT-FREE-wait-for-the-prior-flip-ahead-of-t.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-GRANT-ZERO-FREE",
+   "component": "NVRMFB",
+   "description": "clear new VRAM outside the display gate",
+   "depends_on": [
+    "NM-FLIP-WAIT-FREE"
+   ],
+   "reference_commit": "03cd704ffa38f6d37244134b945f0ced854179fe",
+   "patch_id": "35d490be13c5cbd6933c1094944a6565c3fc02bf",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp"
+   ],
+   "tests": [
+    "test_ij.py"
+   ],
+   "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+   "empfehlung": "uebernehmen nach Langzeittest",
+   "patch_datei": "patches/0010-NM-GRANT-ZERO-FREE-clear-new-VRAM-outside-the-displa.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-PAGEOFF-UNLOCKED",
+   "component": "NVAccel",
+   "description": "let a page-off wait without the accelerator lock by default",
+   "depends_on": [],
+   "reference_commit": "44f9221810e9f3b13c4b2743c21043967ab88276",
+   "patch_id": "f7c9700eef3ba812968b1f80b036f09c36d687f3",
+   "files": [
+    "docs/STUDIO-475-476.md",
+    "kexts/NVRM/accel/nvrm-accel.cpp",
+    "tools/test_pageoff_hold.py",
+    "tools/test_sysctl_allowlist.py"
+   ],
+   "tests": [
+    "test_k.py",
+    "tools/test_pageoff_hold.py",
+    "tools/test_accel_lock_owner.c"
+   ],
+   "hardware_acceptance": "Schalterversuch und erste Abnahme bestanden 2027-01-01, kurze Messung",
+   "empfehlung": "uebernehmen nach Langzeittest",
+   "patch_datei": "patches/0011-NM-PAGEOFF-UNLOCKED-let-a-page-off-wait-without-the-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-VRAM-FREE-GATE",
+   "component": "NVRMFB",
+   "description": "give VRAM back outside the display gate",
+   "depends_on": [
+    "NM-FLIP-WAIT-FREE",
+    "NM-GATE-STATS",
+    "NM-GRANT-ZERO-FREE"
+   ],
+   "reference_commit": "e903173fce38009c47bbdd3414c0a7a3ad6c3448",
+   "patch_id": "45fb215130249a5b397439485eb49bcca953050c",
+   "files": [
+    "kexts/NVRMFB/fb/nvrm-fb.cpp"
+   ],
+   "tests": [
+    "test_l.py"
+   ],
+   "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+   "empfehlung": "uebernehmen nach Langzeittest",
+   "patch_datei": "patches/0012-NM-VRAM-FREE-GATE-give-VRAM-back-outside-the-display.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-AIR-REPAIR",
+   "component": "NVMTL",
+   "description": "rewrite shaders the translator refuses",
+   "depends_on": [],
+   "reference_commit": "a9ae64fa51cf12a391275884e26618c61c63642e",
+   "patch_id": "4ccb3b791fb727ad67c1d32e42b502b0c729d40c",
+   "files": [
+    "plugin/NVMTLDevice.m",
+    "plugin/NVMTLLibraryLoad.m",
+    "plugin/NVMTLObjects.m",
+    "plugin/nvmtl_air_repair.h",
+    "plugin/nvmtl_air_repair.m",
+    "tools/test_air_repair.py"
+   ],
+   "tests": [
+    "tools/test_air_repair.py"
+   ],
+   "hardware_acceptance": "eingebaut mit NM-GL-PRESENT und nach Neustart vom Nutzer abgenommen 2027-01-01; Valley ohne Ablehnung; Langzeittest offen",
+   "empfehlung": "uebernehmen, zusammen mit NM-GL-PRESENT; Uebergang, bis der Rust-Uebersetzer die Regeln enthaelt",
+   "patch_datei": "patches/0013-NM-AIR-REPAIR-rewrite-shaders-the-translator-refuses.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-GL-PRESENT",
+   "component": "NVMTL",
+   "description": "queue an OpenGL frame once the GPU has finished it",
+   "depends_on": [],
+   "reference_commit": "3f928515ceaeec33c3d020033ddb193389782d17",
+   "patch_id": "4b0f7856aba0441d789f22b012af09596dd41987",
+   "files": [
+    "plugin/NVMTLDevice.m",
+    "plugin/NVMTLGLPresent.m",
+    "tools/test_gl_present.py"
+   ],
+   "tests": [
+    "tools/test_gl_present.py"
+   ],
+   "hardware_acceptance": "Valley im Testprozess mit der Plugin-Fassung 2027-01-01: 4402 Kopien, 0 unfertig, vom Nutzer als sauber und fluessig bestaetigt; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen, zusammen mit NM-AIR-REPAIR; Langzeittest abwarten",
+   "patch_datei": "patches/0014-NM-GL-PRESENT-queue-an-OpenGL-frame-once-the-GPU-has.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-VT-ENCODER-QUERY",
+   "component": "NVMTL",
+   "description": "answer a property query while an encode session is open",
+   "depends_on": [],
+   "reference_commit": "c900f580ec5bdf1eccbb7c6bf8c5c43fe897ad64",
+   "patch_id": "f1eba839d479b0d97ba97e80883f35a556748f5d",
+   "files": [
+    "plugin/NVMTLDevice.m",
+    "plugin/NVMTLEncoderQuery.m",
+    "tools/test_encoder_query.py"
+   ],
+   "tests": [
+    "tools/test_encoder_query.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: Abfrage 0 statt -12908; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; Langzeittest abwarten",
+   "patch_datei": "patches/0015-NM-VT-ENCODER-QUERY-answer-a-property-query-while-an.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENC-H264-ZERO-FILL",
+   "component": "NVMTLDriver/NVENC",
+   "description": "clear the H.264 encoder's card buffers with streaming stores",
+   "depends_on": [
+    "NM-NVENC-USERD-READBACK"
+   ],
+   "reference_commit": "f32cb0e178b117ad62d8a366e51d65543bfba5c7",
+   "patch_id": "9d8029d20be6eafa3cf77f049d67146d2e997807",
+   "files": [
+    "custom/h264_zero.py",
+    "custom/test_h264_zero.py"
+   ],
+   "tests": [
+    "custom/test_h264_zero.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: Datenstrom bitgleich bei 720p, 1080p, 2160p; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; Einbindung in build.py und preflight.py noetig, siehe UEBERGABE Abschnitt 4",
+   "patch_datei": "patches/0016-NM-NVENC-H264-ZERO-FILL-clear-the-H.264-encoder-s-ca.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-GL-UNIFORM-SLOT",
+   "component": "NVMTL",
+   "description": "repair uniform loads through an address counted in slots of another width",
+   "depends_on": [
+    "NM-AIR-REPAIR"
+   ],
+   "reference_commit": "838651c33e83f1d1bd4931d3486a173eebc68bea",
+   "patch_id": "2649b08d2e1a7388ca3939e65987f22ffd4c3d63",
+   "files": [
+    "plugin/nvmtl_air_repair.m",
+    "tools/test_air_repair.py"
+   ],
+   "tests": [
+    "tools/test_air_repair.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 528 von 528 Uniform-Faellen, 0 Ablehnungen; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen mit NM-AIR-REPAIR; Uebergang, bis der Rust-Uebersetzer es kann",
+   "patch_datei": "patches/0017-NM-GL-UNIFORM-SLOT-repair-uniform-loads-through-an-a.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-GL-INT-ATTRIB",
+   "component": "NVMTL",
+   "description": "convert 32-bit integer vertex data read by a float attribute",
+   "depends_on": [],
+   "reference_commit": "affd985272e9a84e243ca3ef952e4a6c0a763e73",
+   "patch_id": "1de76177469aecb97a2daf36d6e71014e44dd66d",
+   "files": [
+    "plugin/nvmtl_spv_int_inputs.h",
+    "plugin/nvmtl_vk.c",
+    "tools/test_spv_int_inputs.py"
+   ],
+   "tests": [
+    "tools/test_spv_int_inputs.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 120 von 120 Vertexformaten, vorher 104; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; Langzeittest abwarten",
+   "patch_datei": "patches/0018-NM-GL-INT-ATTRIB-convert-32-bit-integer-vertex-data-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVDEC-H264-USERD-READBACK",
+   "component": "NVDEC-H264 (geschlossen)",
+   "description": "read GPPut back before ringing the doorbell",
+   "depends_on": [],
+   "reference_commit": "ea18829f4ef2157e9b6fd12de68bbf3f7312f359",
+   "patch_id": "29c4bc595e3c865ebd7891488e95d6230c5fe5a1",
+   "files": [
+    "custom/h264dec_submit.py",
+    "custom/test_h264dec_submit.py"
+   ],
+   "tests": [
+    "custom/test_h264dec_submit.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 von 55 parallelen Laeufen mit Verlust, vorher 2 von 15; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; Einbindung in build.py und preflight.py noetig",
+   "patch_datei": "patches/0019-NM-NVDEC-H264-USERD-READBACK-read-GPPut-back-before-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVDEC-H264-DPB-SLOT",
+   "component": "NVDEC-H264 (geschlossen)",
+   "description": "a reference keeps its dpb[] slot",
+   "depends_on": [
+    "NM-NVDEC-H264-USERD-READBACK"
+   ],
+   "reference_commit": "7c42438e585647e8f9ef235a5abab8856b4de1ea",
+   "patch_id": "079098bafad5f7c4166559bdb4f38e7b13a1d151",
+   "files": [
+    "custom/h264_dpb.py",
+    "custom/test_h264_dpb.py"
+   ],
+   "tests": [
+    "custom/test_h264_dpb.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: gemeldete Szene 0 von 634 Bildern falsch, vorher 25; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; behebt die VLC-Artefakte im regulaeren Decoder; BUG-001 bleibt Pflicht",
+   "patch_datei": "patches/0020-NM-NVDEC-H264-DPB-SLOT-a-reference-keeps-its-dpb-slo.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENCVT-USERD-READBACK",
+   "component": "libnvencvt (BUG-001)",
+   "description": "read GPPut back before ringing the doorbell",
+   "depends_on": [
+    "BUG-001"
+   ],
+   "reference_commit": "09dbf49ae233e5cbb27aec6ce9eacbe9258b6f37",
+   "patch_id": "358b79b4d4ea30152851f225f6b724b10ae1dc58",
+   "files": [
+    "vendor/nvenc/src/channel.c"
+   ],
+   "tests": [],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 von 88, vorher 3 von 72; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen; BUG-001-Paar neu bauen",
+   "patch_datei": "patches/0021-NM-NVENCVT-USERD-READBACK-read-GPPut-back-before-rin.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-VT-ENCODER-RATE",
+   "component": "NVMTL",
+   "description": "AverageBitRate and DataRateLimits for the NVENC encoders",
+   "depends_on": [
+    "NM-VT-ENCODER-QUERY"
+   ],
+   "reference_commit": "67e3b08250644c7d9ed141199ca7ccc40102f709",
+   "patch_id": "fe10f3aa17db8abc32cb4df7eeae163e9bb81520",
+   "files": [
+    "plugin/NVMTLEncoderQuery.m",
+    "plugin/NVMTLEncoderRate.m",
+    "tools/test_encoder_query.py",
+    "tools/test_encoder_rate.py"
+   ],
+   "tests": [
+    "tools/test_encoder_rate.py",
+    "tools/test_encoder_query.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 2, 8 und 20 Mbit/s ergeben 2,06, 8,37 und 20,43; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0022-NM-VT-ENCODER-RATE-AverageBitRate-and-DataRateLimits.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENC-SESSIONS",
+   "component": "NVMTL und NVENC (geschlossen)",
+   "description": "up to three H.264 and three HEVC sessions in a process",
+   "depends_on": [
+    "NM-VT-ENCODER-RATE",
+    "NM-NVENC-H264-ZERO-FILL",
+    "NM-VIDEO-FD-DETACH"
+   ],
+   "reference_commit": "33703dc366365377a52ee048d792eff8562974ec",
+   "patch_id": "69fbe6e81a820a87caefd848f74bcf9cd6065f59",
+   "files": [
+    "custom/nvenc_sessions.py",
+    "custom/test_nvenc_sessions.py",
+    "plugin/NVMTLEncoderRate.m"
+   ],
+   "tests": [
+    "custom/test_nvenc_sessions.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 60 Sitzungen bitgleich; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen nur mit NM-VIDEO-FD-DETACH; als letzter Schritt vor dem Signieren",
+   "patch_datei": "patches/0023-NM-NVENC-SESSIONS-up-to-three-H.264-and-three-HEVC-s.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-VIDEO-FD-DETACH",
+   "component": "fuenf geschlossene Videobibliotheken",
+   "description": "detach a connection before the closed video providers pool it",
+   "depends_on": [
+    "NM-NVDEC-H264-DPB-SLOT",
+    "NM-NVENC-H264-ZERO-FILL",
+    "NM-NVENC-USERD-READBACK",
+    "NM-HEVC-USERD-READBACK"
+   ],
+   "reference_commit": "640ac8caa4e52e1d4495d298363260ad985827f9",
+   "patch_id": "1ce396f3e0b81aa4bd125637579ce80b35310c1a",
+   "files": [
+    "custom/fd_detach.py",
+    "custom/test_fd_detach.py"
+   ],
+   "tests": [
+    "custom/test_fd_detach.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 Zuordnungsfehler, vorher 18; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0024-NM-VIDEO-FD-DETACH-detach-a-connection-before-the-cl.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-AIR-REPAIR-GROUP",
+   "component": "NVMTL",
+   "description": "SIMD, quad and atomic functions the translator refuses",
+   "depends_on": [
+    "NM-GL-UNIFORM-SLOT"
+   ],
+   "reference_commit": "b986afff43f5885bbf5fcb9e7d6f109da2c214ca",
+   "patch_id": "405d8d8303a812bd59af5fc8d422e2ac1e3ca380",
+   "files": [
+    "plugin/NVMTLLibraryLoad.m",
+    "plugin/nvmtl_air_repair.m",
+    "tools/test_air_repair.py"
+   ],
+   "tests": [
+    "tools/test_air_repair.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 719 Gruppen- und 76 Atomic-Faelle; Ablehnungen 108 auf 26 und 252 auf 20; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "Uebergang, bis der Rust-Uebersetzer es kann",
+   "patch_datei": "patches/0025-NM-AIR-REPAIR-GROUP-SIMD-quad-and-atomic-functions-t.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-TRANSLATE-REFUSAL-CACHE",
+   "component": "NVMTL",
+   "description": "a slow refusal is not repeated at every start",
+   "depends_on": [
+    "NM-AIR-REPAIR-GROUP"
+   ],
+   "reference_commit": "0699f2090112a0a156e325d5053250b3332e7e76",
+   "patch_id": "a687a94ae7ec9554062e9f9b18971b5ae0646b46",
+   "files": [
+    "plugin/NVMTLLibraryLoad.m",
+    "tools/test_refusal_cache.py"
+   ],
+   "tests": [
+    "tools/test_refusal_cache.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 607 ms beim ersten, 43 ms beim zweiten Start; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0026-NM-TRANSLATE-REFUSAL-CACHE-a-slow-refusal-is-not-rep.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-SURFACE-WAIT-CALLERS",
+   "component": "NVAccel",
+   "description": "say what waited for a composite",
+   "depends_on": [
+    "NM-STAGE-SCATTERED"
+   ],
+   "reference_commit": "99afc012d4dffbf0408ecc8c281b42ed886a1cc4",
+   "patch_id": "c3d43c42e3d7b4da7483b2a93bff7e84b1305227",
+   "files": [
+    "kexts/NVRM/accel/nvrm-accel.cpp",
+    "tools/test_hybrid_wiring.py",
+    "tools/test_surface_wait_callers.py"
+   ],
+   "tests": [
+    "tools/test_surface_wait_callers.py",
+    "tools/test_hybrid_wiring.py"
+   ],
+   "hardware_acceptance": "gebaut, nie geladen, nicht Teil von Stand U",
+   "empfehlung": "als Diagnose uebernehmen",
+   "patch_datei": "patches/0027-NM-SURFACE-WAIT-CALLERS-say-what-waited-for-a-compos.patch",
+   "in_stand_U": false,
+   "vorgabe": "nicht geladen"
+  },
+  {
+   "id": "NM-PRECISE-MATH",
+   "component": "NVMTL",
+   "description": "Metal's precise functions keep their bounds, fma stays one operation",
+   "depends_on": [
+    "NM-TRANSLATE-REFUSAL-CACHE"
+   ],
+   "reference_commit": "21425dfa4e30331a00ce62ca32d529fd298ddbd3",
+   "patch_id": "79a7f0dcc57369fc0c4a6235a2ea308ea4cb7466",
+   "files": [
+    "plugin/NVMTLDevice.m",
+    "plugin/NVMTLLibraryLoad.m",
+    "plugin/nvmtl_air_math.h",
+    "plugin/nvmtl_air_math.inc",
+    "plugin/nvmtl_air_math.m",
+    "plugin/nvmtl_air_math.metal",
+    "tools/gen_air_math.py",
+    "tools/test_air_math.py",
+    "tools/test_air_repair.py"
+   ],
+   "tests": [
+    "tools/test_air_math.py",
+    "tools/test_air_repair.py"
+   ],
+   "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: alle Funktionen in Metals Grenzen, groesster Fehler 3,3 ulp; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+   "empfehlung": "Uebergang, bis der Rust-Uebersetzer es kann",
+   "patch_datei": "patches/0028-NM-PRECISE-MATH-Metal-s-precise-functions-keep-their.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVDEC-GB203-VP9",
+   "component": "libnvencvt (BUG-001)",
+   "description": "hardware VP9 on RTX 50 cards, behind NVENCVT_BLACKWELL_VP9DEC=1",
+   "depends_on": [
+    "NM-NVENCVT-USERD-READBACK",
+    "BUG-001"
+   ],
+   "reference_commit": "229d80a79bf7c3e775fa2dd1e04645c8bebdec62",
+   "patch_id": "67f536ac16231d7ca3e655cb12a48cb6205bc382",
+   "files": [
+    "tools/test_nvdec_class.py",
+    "tools/test_nvencvt_selection.py",
+    "vendor/nvenc/src/av1dec.c",
+    "vendor/nvenc/src/av1dec.h",
+    "vendor/nvenc/src/nvdec_class.h",
+    "vendor/nvenc/src/vp9dec.c",
+    "vendor/nvenc/src/vp9dec.h",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_nvdec_class.py",
+    "tools/test_vp9_layout.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "hardware_acceptance": "im Testprozess bitgleich (8 Bit); eingebaut, aber abgeschaltet; am installierten Stand S mit Schalter drei Stroeme ohne Fehler",
+   "empfehlung": "uebernehmen, abgeschaltet; nur zusammen mit 0033 und 0034",
+   "patch_datei": "patches/0029-NM-NVDEC-GB203-VP9-hardware-VP9-on-RTX-50-cards-behi.patch",
+   "in_stand_U": true,
+   "vorgabe": "abgeschaltet"
+  },
+  {
+   "id": "NM-NVDEC-H264-RBSP",
+   "component": "NVDEC-H264",
+   "description": "each session of the closed H.264 decoder unescapes into its own buffer",
+   "depends_on": [
+    "NM-NVDEC-H264-DPB-SLOT",
+    "NM-VIDEO-FD-DETACH"
+   ],
+   "reference_commit": "51cdbb8300c45e8117ce4b41679baa2ac4fc272a",
+   "patch_id": "0c9b413ab82ee7e7a0365e95af65da06c05dcdee",
+   "files": [
+    "custom/h264dec_rbsp.py",
+    "custom/test_h264dec_rbsp.py"
+   ],
+   "tests": [
+    "custom/test_h264dec_rbsp.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0030-NM-NVDEC-H264-RBSP-each-session-of-the-closed-H.264-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENCVT-PARSER-STATE",
+   "component": "NVENCVT",
+   "description": "no parser state shared between sessions",
+   "depends_on": [
+    "BUG-001",
+    "NM-NVENCVT-USERD-READBACK"
+   ],
+   "reference_commit": "0dc71d5c4d7de696e13a5b4117d18edc78e22b9b",
+   "patch_id": "216cad8f26cfec2ab4ba0597a2ae91e8a0ce63b0",
+   "files": [
+    "vendor/nvenc/src/av1dec.c",
+    "vendor/nvenc/src/h264parse.c",
+    "vendor/nvenc/src/hevcparse.c",
+    "vendor/nvenc/src/rm.c"
+   ],
+   "tests": [
+    "tools/test_nvenc_parsers.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0031-NM-NVENCVT-PARSER-STATE-no-parser-state-shared-betwe.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-H264-DECODER-CHOICE",
+   "component": "NVENCVT",
+   "description": "the regular H.264 decoder again, ours where it cannot",
+   "depends_on": [
+    "BUG-001",
+    "NM-NVDEC-H264-DPB-SLOT",
+    "NM-NVDEC-H264-RBSP",
+    "NM-NVENCVT-PARSER-STATE",
+    "NM-NVDEC-GB203-VP9"
+   ],
+   "reference_commit": "13a43486a77d36131be74381c15aecf97d55cd5f",
+   "patch_id": "d46b130d6070298de7f2350e8fff90656ff95b1b",
+   "files": [
+    "tools/test_h264_choice.py",
+    "vendor/nvenc/vt/nvencvt_choice.h",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_h264_choice.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen; BUG-001 bleibt als Rueckfall zwingend",
+   "patch_datei": "patches/0032-NM-H264-DECODER-CHOICE-the-regular-H.264-decoder-aga.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVDEC-GB203-VP9-10BIT",
+   "component": "NVENCVT",
+   "description": "name the depth of the references",
+   "depends_on": [
+    "NM-NVDEC-GB203-VP9"
+   ],
+   "reference_commit": "b40b1c2311157de03742634b22b16bd9734601f1",
+   "patch_id": "8b000792a7c002df27d5385a0a8f91d94b6a240a",
+   "files": [
+    "tools/test_nvdec_class.py",
+    "vendor/nvenc/src/nvdec_class.h",
+    "vendor/nvenc/src/vp9dec.c",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_nvdec_class.py"
+   ],
+   "hardware_acceptance": "im Testprozess bitgleich; eingebaut, aber abgeschaltet",
+   "empfehlung": "uebernehmen, abgeschaltet",
+   "patch_datei": "patches/0033-NM-NVDEC-GB203-VP9-10BIT-name-the-depth-of-the-refer.patch",
+   "in_stand_U": true,
+   "vorgabe": "abgeschaltet"
+  },
+  {
+   "id": "NM-NVDEC-GB203-AV1",
+   "component": "NVENCVT",
+   "description": "AV1 with references at any width, 8 and 10 bits; long streams",
+   "depends_on": [
+    "NM-NVDEC-GB203-VP9-10BIT"
+   ],
+   "reference_commit": "e71335ba788cfcbe2367c17ba7e3c9ac1f8bffdd",
+   "patch_id": "6b49750aed193e76edf0dc700d0e1ce0dcf5adb6",
+   "files": [
+    "tools/test_nvdec_class.py",
+    "vendor/nvenc/src/av1dec.c",
+    "vendor/nvenc/src/av1dec.h",
+    "vendor/nvenc/src/nvdec_class.h",
+    "vendor/nvenc/src/vp9dec.c",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_nvdec_class.py"
+   ],
+   "hardware_acceptance": "im Testprozess bitgleich (8 und 10 Bit); eingebaut, aber abgeschaltet",
+   "empfehlung": "uebernehmen, abgeschaltet",
+   "patch_datei": "patches/0034-NM-NVDEC-GB203-AV1-AV1-with-references-at-any-width-.patch",
+   "in_stand_U": true,
+   "vorgabe": "abgeschaltet"
+  },
+  {
+   "id": "NM-NVDEC-H264-SIZE",
+   "component": "NVDEC-H264",
+   "description": "the regular H.264 decoder refuses picture sizes the engine does not decode",
+   "depends_on": [
+    "NM-NVDEC-H264-RBSP"
+   ],
+   "reference_commit": "baf49c6c1f0272cde046b2bb221b7d727afed277",
+   "patch_id": "4a3f241b740e9232d7f96c364eb379fbb45feed0",
+   "files": [
+    "custom/h264dec_size.py",
+    "custom/test_h264dec_size.py"
+   ],
+   "tests": [
+    "custom/test_h264dec_size.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0035-NM-NVDEC-H264-SIZE-the-regular-H.264-decoder-refuses.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENCVT-H264-GRAY",
+   "component": "NVENCVT",
+   "description": "monochrome H.264, and no pictures narrower than 48 pixels",
+   "depends_on": [
+    "BUG-001",
+    "NM-NVENCVT-PARSER-STATE"
+   ],
+   "reference_commit": "ce5947637fcb555def7482b5dacb8759c8c178df",
+   "patch_id": "bcae3e0b4a03ecbf208258997d1a3834ec78c3a3",
+   "files": [
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_h264_choice.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0036-NM-NVENCVT-H264-GRAY-monochrome-H.264-and-no-picture.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVDEC-GB203-HEVC-REXT",
+   "component": "NVENCVT",
+   "description": "HEVC 4:2:2 and 4:4:4, 8 and 10 bits, on Blackwell (opt-in)",
+   "depends_on": [
+    "NM-NVDEC-GB203-AV1",
+    "NM-H264-DECODER-CHOICE"
+   ],
+   "reference_commit": "b9203ec76e91700e011c202949b2e7960f5d5649",
+   "patch_id": "e8540b174b40e4b9f17a2c18bbb638bde8484c1d",
+   "files": [
+    "tools/test_nvdec_class.py",
+    "vendor/nvenc/src/hevcdec.c",
+    "vendor/nvenc/src/hevcdec.h",
+    "vendor/nvenc/src/nvdec_class.h",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_nvdec_class.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "hardware_acceptance": "im Testprozess 23 Stroeme bitgleich; vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen; Vorgabe folgt aus NM-NVDEC-GB203-HEVC-DEFAULT",
+   "patch_datei": "patches/0037-NM-NVDEC-GB203-HEVC-REXT-HEVC-4-2-2-and-4-4-4-8-and-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "NM-NVENC-RATE-MODES",
+   "component": "NVMTL",
+   "description": "constant and variable bit rate, QP bounds, and hard limits that hold",
+   "depends_on": [
+    "NM-VT-ENCODER-RATE",
+    "NM-NVENC-SESSIONS"
+   ],
+   "reference_commit": "eba536aae6b610331b7a04872b944416b7870180",
+   "patch_id": "1937ce66faaf170d8ca884e05842c20c0faa7a46",
+   "files": [
+    "plugin/NVMTLEncoderRate.m",
+    "tools/test_encoder_rate.py"
+   ],
+   "tests": [
+    "tools/test_encoder_rate.py",
+    "tools/test_encoder_query.py"
+   ],
+   "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+   "empfehlung": "uebernehmen",
+   "patch_datei": "patches/0038-NM-NVENC-RATE-MODES-constant-and-variable-bit-rate-Q.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  },
+  {
+   "id": "tests",
+   "component": "Tests",
+   "description": "the HEVC switch and the seven rate properties",
+   "depends_on": [
+    "NM-NVDEC-GB203-HEVC-REXT",
+    "NM-NVENC-RATE-MODES"
+   ],
+   "reference_commit": "af941d2c9fa75fe4eacd6a8e1e910c7f3f330afc",
+   "patch_id": "eae16f189b5706c74af0a46028a4a8c7ff8f362e",
+   "files": [
+    "tools/test_encoder_query.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "tests": [
+    "tools/test_encoder_query.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "hardware_acceptance": "entfaellt (nur Tests)",
+   "empfehlung": "mit uebernehmen, sinnvoll aufgeteilt auf 0037 und 0038; 0040 baut textlich darauf auf",
+   "patch_datei": "patches/0039-tests-the-HEVC-switch-and-the-seven-rate-properties.patch",
+   "in_stand_U": false,
+   "vorgabe": "nur Tests"
+  },
+  {
+   "id": "NM-NVDEC-GB203-HEVC-DEFAULT",
+   "component": "NVENCVT",
+   "description": "HEVC 4:2:2 and 4:4:4 on by default on GB203",
+   "depends_on": [
+    "NM-NVDEC-GB203-HEVC-REXT",
+    "tests"
+   ],
+   "reference_commit": "153a76cf44a43947bb585b75e653f5438c433c9f",
+   "patch_id": "8d1609ae0497c6055cf9c97d08e02fc226c462cb",
+   "files": [
+    "tools/test_nvdec_class.py",
+    "tools/test_nvencvt_selection.py",
+    "vendor/nvenc/src/hevcdec.c",
+    "vendor/nvenc/src/hevcdec.h",
+    "vendor/nvenc/src/hevcparse.c",
+    "vendor/nvenc/src/hevcparse.h",
+    "vendor/nvenc/src/nvdec_class.h",
+    "vendor/nvenc/vt/nvencvt_dec.c"
+   ],
+   "tests": [
+    "tools/test_nvdec_class.py",
+    "tools/test_nvencvt_selection.py"
+   ],
+   "hardware_acceptance": "63 unbeschaedigte Stroeme, 2636 Bilder, 0 falsch; vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen; im Dekodierdienst (QuickTime Player) ohne Wirkung, siehe UEBERGABE Abschnitt 7",
+   "empfehlung": "uebernehmen nach Langzeittest",
+   "patch_datei": "patches/0040-NM-NVDEC-GB203-HEVC-DEFAULT-HEVC-4-2-2-and-4-4-4-on-.patch",
+   "in_stand_U": true,
+   "vorgabe": "aktiv"
+  }
+ ]
+}

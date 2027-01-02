@@ -50,7 +50,7 @@ def release(version):
     # No later release may inherit this exception.
     if version == "3.3":
         config = dict(config, patches=[p for p in config["patches"]
-                                      if p["id"] not in {"NM-HEVC-USERD-READBACK", "NM-NVENC-USERD-READBACK", "NM-PIXEL-SAMPLER-VARYLINK"}])
+                                      if not p.get("introduced_in_stand_u") and p["id"] not in {"NM-HEVC-USERD-READBACK", "NM-NVENC-USERD-READBACK", "NM-PIXEL-SAMPLER-VARYLINK"}])
     ids = {patch["id"] for patch in config["patches"]}
     if version != "3.3" and "NM-HEVC-USERD-READBACK" not in ids:
         raise ValueError("missing mandatory HEVC submission review")

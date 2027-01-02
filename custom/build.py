@@ -16,8 +16,8 @@ import tempfile
 
 import boost
 import bug001_userland
-import hevc_submit
-import nvenc_submit
+import video_chain
+import stand_u
 from nmx_audio import adjust
 from port import ROOT, git, sha256, verify_version
 
@@ -147,13 +147,24 @@ def regression_test_paths(plan):
                              "custom/test_port_policy.py"]))
 
 
-def run_regression_tests(plan, log_dir):
+def run_regression_tests(plan, log_dir, bug001_inputs=None):
     results = {}
     for test in regression_test_paths(plan):
         source = ROOT / test
         log = log_dir / (Path(test).stem + ".log")
         if source.suffix == ".py":
-            logged(log, sys.executable, "-B", source)
+            if test.startswith("custom/stand-u/tests/"):
+                args = [ROOT]
+                if source.name == "test_geh.py":
+                    args.append(ROOT / "custom/stand-u/compare-a2d")
+                logged(log, sys.executable, "-B", source, *args)
+            elif source.name == "test_nvenc_parsers.py" and bug001_inputs:
+                with tempfile.TemporaryDirectory() as folder:
+                    run("tar", "-xzf", bug001_inputs / "ogd.tar.gz", "-C", folder, "--strip-components=1")
+                    logged(log, sys.executable, "-B", source,
+                           env=os.environ | {"NVDEC_HEADERS": str(Path(folder) / "classes/video")})
+            else:
+                logged(log, sys.executable, "-B", source)
         elif source.suffix in {".cpp", ".c"}:
             with tempfile.TemporaryDirectory() as folder:
                 executable = Path(folder) / "test"
@@ -209,7 +220,7 @@ def prepare(args):
     if args.ogkm and archives != plan["reference_archives"]:
         raise ValueError("prebuilt NVIDIA archives do not match the reviewed reference; use --nvidia-source")
 
-    tests = run_regression_tests(plan, build_path)
+    tests = run_regression_tests(plan, build_path, args.bug001_inputs)
 
     env.update(OGKM=str(ogkm), NM_TAHOE="1")
     src = ROOT / "kexts"
@@ -249,13 +260,8 @@ def prepare(args):
         companions["NMIntelFB"] = install_built_kext(build_path / "NMIntelFB/NMIntelFB.kext", libs / "NullMoth/kexts/NMIntelFB.kext", "NMIntelFB")
         companions["NMIntelFBVirtual"] = describe(build_path / "NMIntelFB/NMIntelFBVirtual.kext", "NMIntelFBVirtual", signed=False)
     metal = libs / "GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
-    nvenc_receipt = None
-    if patches.get(nvenc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
-        nvenc_receipt = nvenc_submit.apply(metal)
-    hevc_receipt = None
-    if patches.get(hevc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
-        hevc_receipt = hevc_submit.apply(metal / hevc_submit.LIB)
-    if (nvenc_receipt or hevc_receipt) and not rebuild_userland:
+    video_receipt = video_chain.apply(metal, patches)
+    if video_receipt["steps"] and not rebuild_userland:
         run("codesign", "--force", "--sign", "-", metal.parents[1])
         run("codesign", "--verify", "--deep", "--strict", metal.parents[1])
     bug001_receipt = None
@@ -267,6 +273,13 @@ def prepare(args):
     encoder_id = output("otool", "-D", metal / "libnvencvt.dylib").splitlines()[-1]
     if plan.get("encoder_id") and encoder_id != plan["encoder_id"]:
         raise ValueError(f"unexpected released encoder install name: {encoder_id}")
+    stand_u_receipt = None
+    if "NM-PAGEOFF-IOVA" in patches:
+        stand_u_receipt = {
+            "sensor": stand_u.stage_sensor(args.sensor_kext, build_path,
+                                           libs / "Extensions/NVRM.kext/Contents/MacOS/NVRM"),
+            "trust_cdhashes": stand_u.trust_hashes(metal.parents[1]),
+        }
     finalize_package(pkgroot, args.version, binaries)
     comparison = {}
     if baseline is not None:
@@ -290,10 +303,9 @@ def prepare(args):
                "status": "staged / hardware and installation approval pending",
                "historical_hardware_acceptance": plan.get("hardware_acceptance"),
                "iommu_hardware_acceptance": plan.get("iommu_hardware_acceptance"), "companion_kexts": companions}
-    if nvenc_receipt:
-        receipt["nvenc_submit"] = nvenc_receipt
-    if hevc_receipt:
-        receipt["hevc_submit"] = hevc_receipt
+    receipt["video_chain"] = video_receipt
+    if stand_u_receipt:
+        receipt["stand_u"] = stand_u_receipt
     if bug001:
         receipt["bug_001"] = bug001_receipt
         receipt["status"] = "staged / this build needs installation approval and playback acceptance"
@@ -312,6 +324,7 @@ if __name__ == "__main__":
     inputs.add_argument("--ogkm", type=lambda p: Path(p).resolve())
     inputs.add_argument("--nvidia-source", type=lambda p: Path(p).resolve())
     parser.add_argument("--bug001-inputs", type=lambda p: Path(p).resolve())
+    parser.add_argument("--sensor-kext", type=lambda p: Path(p).resolve())
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--compare-installed", action="store_true")
     try:

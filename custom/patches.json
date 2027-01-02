@@ -764,6 +764,952 @@
         "tools/test_pixel_sampler_varylink.py"
       ],
       "hardware_acceptance": "Fresh-process GL rectangle draws and Metal pixel samplers with a subset of varyings, preview and Syphon against source."
+    },
+    {
+      "id": "NM-MODELIST",
+      "component": "NVRMFB",
+      "description": "read the display mode list once per burst of timings",
+      "depends_on": [],
+      "reference_commit": "2201798338160c7982ee19ee1d38a1b6e36397b9",
+      "patch_id": "9259a3fdd1ec78a401e4ceee0b85807079714ca1",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_a2d.py"
+      ],
+      "hardware_acceptance": "bestanden 2027-01-01, ein Hotplug-Durchgang",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0001-NM-MODELIST-read-the-display-mode-list-once-per-burs.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-ASYNC-PER-HEAD",
+      "component": "NVAccel",
+      "description": "refused swaps of one head leave the others asynchronous",
+      "depends_on": [],
+      "reference_commit": "80e4acd1bdf2c9729bfbc3c62c61dae9cda3a582",
+      "patch_id": "185f60733e961d4b1d755c2f9b8f052ce909cec4",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_korrekturen.py"
+      ],
+      "hardware_acceptance": "bestanden 2027-01-01: 3 Ablehnungen, async blieb 1",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0002-NM-ASYNC-PER-HEAD-refused-swaps-of-one-head-leave-th.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-SURFACE-OUT-LOG",
+      "component": "NVMTL",
+      "description": "say which surface could not be published, and why",
+      "depends_on": [],
+      "reference_commit": "a4d230175bc967787af3f8fe9c612ebc64bfc6ea",
+      "patch_id": "f527020003ec6ace2eb0d6a4f65bbd439e4dbefe",
+      "files": [
+        "plugin/NVMTLObjects.m",
+        "tools/test_surface_publication.py"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_protokoll.py",
+        "tools/test_surface_publication.py"
+      ],
+      "hardware_acceptance": "geladen, seither kein Ereignis",
+      "empfehlung": "uebernehmen als Diagnose",
+      "patch_datei": "patches/0003-NM-SURFACE-OUT-LOG-say-which-surface-could-not-be-pu.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-FAULT-RECOVER",
+      "component": "NVRMFB",
+      "description": "a faulted head recovers when its flip completes",
+      "depends_on": [],
+      "reference_commit": "2f710e8c119b3b5b615c1afac845831c6cdff16d",
+      "patch_id": "854cf393fda68afefee5e043dc3147751c9c2934",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_korrekturen.py"
+      ],
+      "hardware_acceptance": "eingebaut, im Praxisfall nicht wirksam, Erfolg unbelegt",
+      "empfehlung": "nur zusammen mit NM-FAULT-RESET, vorlaeufig",
+      "patch_datei": "patches/0004-NM-FAULT-RECOVER-a-faulted-head-recovers-when-its-fl.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-FAULT-RESET",
+      "component": "NVRMFB",
+      "description": "switch a head off and on again when its flip never completes",
+      "depends_on": [
+        "NM-FAULT-RECOVER"
+      ],
+      "reference_commit": "38b5ab7f6290e15493b7cd1c9b82bd7046c72588",
+      "patch_id": "8b9a9df61f7d90e6ff1ad79824512de5cf62bf18",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp",
+        "tools/test_flip_asleep.py",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_a2d.py",
+        "tools/test_flip_asleep.py",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "hardware_acceptance": "eingebaut, nicht ausgeloest, unbelegt",
+      "empfehlung": "vorlaeufig, Abnahme offen",
+      "patch_datei": "patches/0005-NM-FAULT-RESET-switch-a-head-off-and-on-again-when-i.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-STAGE-SCATTERED",
+      "component": "NVAccel",
+      "description": "no staging buffer where it cannot be used; log late composites",
+      "depends_on": [],
+      "reference_commit": "c6bf8369218795176624b576213c9e289e4399b3",
+      "patch_id": "657d9895af557bbbc032cd07c52b229b34abf312",
+      "files": [
+        "kexts/NVRM/accel/nvrm-accel.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_geh.py"
+      ],
+      "hardware_acceptance": "bestanden 2027-01-01",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0006-NM-STAGE-SCATTERED-no-staging-buffer-where-it-cannot.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-PAGEOFF-IOVA",
+      "component": "NVRM",
+      "description": "copy a page-off per device address run behind an IOMMU",
+      "depends_on": [
+        "NM-IOMMU-DMA"
+      ],
+      "reference_commit": "4c413dd4725018288698590b37265a60d7e64e82",
+      "patch_id": "6661f77deb91e21c92c2bf4adfb1ec6ef733cc61",
+      "files": [
+        "kexts/NVRM/nvrm_pageoff.c",
+        "kexts/NVRM/nvrm_pageoff_runs.h"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_f_pageoff.py",
+        "tools/test_nvrm_pageoff_lifecycle.c",
+        "tools/test_pageoff_hold.py"
+      ],
+      "hardware_acceptance": "bestanden 2027-01-01: 33177600 B in 2309 us statt 11,1 bis 11,7 ms",
+      "empfehlung": "uebernehmen, nur mit passendem SMCNvidiaGPU",
+      "patch_datei": "patches/0007-NM-PAGEOFF-IOVA-copy-a-page-off-per-device-address-r.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-GATE-STATS",
+      "component": "NVRMFB",
+      "description": "count display gate, prior flip, VRAM clear and flip cache",
+      "depends_on": [],
+      "reference_commit": "c569991cfa7c060c9ef2744b5384cf3d8fcabb6a",
+      "patch_id": "ca77700dbfc69eb1c91231be5772e13b6a454703",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_geh.py",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "hardware_acceptance": "bestanden 2027-01-01",
+      "empfehlung": "uebernehmen als Diagnose",
+      "patch_datei": "patches/0008-NM-GATE-STATS-count-display-gate-prior-flip-VRAM-cle.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-FLIP-WAIT-FREE",
+      "component": "NVRMFB",
+      "description": "wait for the prior flip ahead of the display gate",
+      "depends_on": [
+        "NM-FAULT-RESET",
+        "NM-GATE-STATS"
+      ],
+      "reference_commit": "7d74a6eef1f2c710a94b7b14fabcdef0566d71e8",
+      "patch_id": "49cb5578bc8566f58605a5798cf7d3de5f255b0a",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_ij.py",
+        "tools/test_flip_latch_counters.py"
+      ],
+      "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+      "empfehlung": "uebernehmen nach Langzeittest",
+      "patch_datei": "patches/0009-NM-FLIP-WAIT-FREE-wait-for-the-prior-flip-ahead-of-t.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-GRANT-ZERO-FREE",
+      "component": "NVRMFB",
+      "description": "clear new VRAM outside the display gate",
+      "depends_on": [
+        "NM-FLIP-WAIT-FREE"
+      ],
+      "reference_commit": "7becfeb0632dc8e6d3d9ab5d4ae5be8eb54d9543",
+      "patch_id": "35d490be13c5cbd6933c1094944a6565c3fc02bf",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_ij.py"
+      ],
+      "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+      "empfehlung": "uebernehmen nach Langzeittest",
+      "patch_datei": "patches/0010-NM-GRANT-ZERO-FREE-clear-new-VRAM-outside-the-displa.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-PAGEOFF-UNLOCKED",
+      "component": "NVAccel",
+      "description": "let a page-off wait without the accelerator lock by default",
+      "depends_on": [],
+      "reference_commit": "e50ba0ea4034949d6ffa6f297d2dc05a2a5965b3",
+      "patch_id": "f7c9700eef3ba812968b1f80b036f09c36d687f3",
+      "files": [
+        "docs/STUDIO-475-476.md",
+        "kexts/NVRM/accel/nvrm-accel.cpp",
+        "tools/test_pageoff_hold.py",
+        "tools/test_sysctl_allowlist.py"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_k.py",
+        "tools/test_pageoff_hold.py",
+        "tools/test_accel_lock_owner.c"
+      ],
+      "hardware_acceptance": "Schalterversuch und erste Abnahme bestanden 2027-01-01, kurze Messung",
+      "empfehlung": "uebernehmen nach Langzeittest",
+      "patch_datei": "patches/0011-NM-PAGEOFF-UNLOCKED-let-a-page-off-wait-without-the-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-VRAM-FREE-GATE",
+      "component": "NVRMFB",
+      "description": "give VRAM back outside the display gate",
+      "depends_on": [
+        "NM-FLIP-WAIT-FREE",
+        "NM-GATE-STATS",
+        "NM-GRANT-ZERO-FREE"
+      ],
+      "reference_commit": "f900058a41439baea7800b8da22a64e4761b311a",
+      "patch_id": "45fb215130249a5b397439485eb49bcca953050c",
+      "files": [
+        "kexts/NVRMFB/fb/nvrm-fb.cpp"
+      ],
+      "tests": [
+        "custom/stand-u/tests/test_l.py"
+      ],
+      "hardware_acceptance": "erste Abnahme bestanden 2027-01-01, kurze Messung",
+      "empfehlung": "uebernehmen nach Langzeittest",
+      "patch_datei": "patches/0012-NM-VRAM-FREE-GATE-give-VRAM-back-outside-the-display.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-AIR-REPAIR",
+      "component": "NVMTL",
+      "description": "rewrite shaders the translator refuses",
+      "depends_on": [],
+      "reference_commit": "b40a55ed42160de8d37a16bb8c00322fa88e1276",
+      "patch_id": "4ccb3b791fb727ad67c1d32e42b502b0c729d40c",
+      "files": [
+        "plugin/NVMTLDevice.m",
+        "plugin/NVMTLLibraryLoad.m",
+        "plugin/NVMTLObjects.m",
+        "plugin/nvmtl_air_repair.h",
+        "plugin/nvmtl_air_repair.m",
+        "tools/test_air_repair.py"
+      ],
+      "tests": [
+        "tools/test_air_repair.py"
+      ],
+      "hardware_acceptance": "eingebaut mit NM-GL-PRESENT und nach Neustart vom Nutzer abgenommen 2027-01-01; Valley ohne Ablehnung; Langzeittest offen",
+      "empfehlung": "uebernehmen, zusammen mit NM-GL-PRESENT; Uebergang, bis der Rust-Uebersetzer die Regeln enthaelt",
+      "patch_datei": "patches/0013-NM-AIR-REPAIR-rewrite-shaders-the-translator-refuses.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-GL-PRESENT",
+      "component": "NVMTL",
+      "description": "queue an OpenGL frame once the GPU has finished it",
+      "depends_on": [],
+      "reference_commit": "dbd323b475a5b79142ad1081c06fdc1e0e3aa4d9",
+      "patch_id": "4b0f7856aba0441d789f22b012af09596dd41987",
+      "files": [
+        "plugin/NVMTLDevice.m",
+        "plugin/NVMTLGLPresent.m",
+        "tools/test_gl_present.py"
+      ],
+      "tests": [
+        "tools/test_gl_present.py"
+      ],
+      "hardware_acceptance": "Valley im Testprozess mit der Plugin-Fassung 2027-01-01: 4402 Kopien, 0 unfertig, vom Nutzer als sauber und fluessig bestaetigt; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen, zusammen mit NM-AIR-REPAIR; Langzeittest abwarten",
+      "patch_datei": "patches/0014-NM-GL-PRESENT-queue-an-OpenGL-frame-once-the-GPU-has.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-VT-ENCODER-QUERY",
+      "component": "NVMTL",
+      "description": "answer a property query while an encode session is open",
+      "depends_on": [],
+      "reference_commit": "5a59c4e522d6131a207e4db5e3cf526a9ec7c70c",
+      "patch_id": "f1eba839d479b0d97ba97e80883f35a556748f5d",
+      "files": [
+        "plugin/NVMTLDevice.m",
+        "plugin/NVMTLEncoderQuery.m",
+        "tools/test_encoder_query.py"
+      ],
+      "tests": [
+        "tools/test_encoder_query.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: Abfrage 0 statt -12908; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; Langzeittest abwarten",
+      "patch_datei": "patches/0015-NM-VT-ENCODER-QUERY-answer-a-property-query-while-an.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENC-H264-ZERO-FILL",
+      "component": "NVMTLDriver/NVENC",
+      "description": "clear the H.264 encoder's card buffers with streaming stores",
+      "depends_on": [
+        "NM-NVENC-USERD-READBACK"
+      ],
+      "reference_commit": "8e05213d234fb8cf134238887b4e2aa565d824d2",
+      "patch_id": "9d8029d20be6eafa3cf77f049d67146d2e997807",
+      "files": [
+        "custom/h264_zero.py",
+        "custom/test_h264_zero.py"
+      ],
+      "tests": [
+        "custom/test_h264_zero.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: Datenstrom bitgleich bei 720p, 1080p, 2160p; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; Einbindung in build.py und preflight.py noetig, siehe UEBERGABE Abschnitt 4",
+      "patch_datei": "patches/0016-NM-NVENC-H264-ZERO-FILL-clear-the-H.264-encoder-s-ca.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-GL-UNIFORM-SLOT",
+      "component": "NVMTL",
+      "description": "repair uniform loads through an address counted in slots of another width",
+      "depends_on": [
+        "NM-AIR-REPAIR"
+      ],
+      "reference_commit": "338f1754abfa14903173d36b50aa41996d0e85ed",
+      "patch_id": "2649b08d2e1a7388ca3939e65987f22ffd4c3d63",
+      "files": [
+        "plugin/nvmtl_air_repair.m",
+        "tools/test_air_repair.py"
+      ],
+      "tests": [
+        "tools/test_air_repair.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 528 von 528 Uniform-Faellen, 0 Ablehnungen; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen mit NM-AIR-REPAIR; Uebergang, bis der Rust-Uebersetzer es kann",
+      "patch_datei": "patches/0017-NM-GL-UNIFORM-SLOT-repair-uniform-loads-through-an-a.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-GL-INT-ATTRIB",
+      "component": "NVMTL",
+      "description": "convert 32-bit integer vertex data read by a float attribute",
+      "depends_on": [],
+      "reference_commit": "469211c98125df075f14a6a052bb5e7689322813",
+      "patch_id": "1de76177469aecb97a2daf36d6e71014e44dd66d",
+      "files": [
+        "plugin/nvmtl_spv_int_inputs.h",
+        "plugin/nvmtl_vk.c",
+        "tools/test_spv_int_inputs.py"
+      ],
+      "tests": [
+        "tools/test_spv_int_inputs.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 120 von 120 Vertexformaten, vorher 104; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; Langzeittest abwarten",
+      "patch_datei": "patches/0018-NM-GL-INT-ATTRIB-convert-32-bit-integer-vertex-data-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-H264-USERD-READBACK",
+      "component": "NVDEC-H264 (geschlossen)",
+      "description": "read GPPut back before ringing the doorbell",
+      "depends_on": [],
+      "reference_commit": "b440bf4f32e15e5004e4e4f5b54c0c47095433aa",
+      "patch_id": "29c4bc595e3c865ebd7891488e95d6230c5fe5a1",
+      "files": [
+        "custom/h264dec_submit.py",
+        "custom/test_h264dec_submit.py"
+      ],
+      "tests": [
+        "custom/test_h264dec_submit.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 von 55 parallelen Laeufen mit Verlust, vorher 2 von 15; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; Einbindung in build.py und preflight.py noetig",
+      "patch_datei": "patches/0019-NM-NVDEC-H264-USERD-READBACK-read-GPPut-back-before-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-H264-DPB-SLOT",
+      "component": "NVDEC-H264 (geschlossen)",
+      "description": "a reference keeps its dpb[] slot",
+      "depends_on": [
+        "NM-NVDEC-H264-USERD-READBACK"
+      ],
+      "reference_commit": "f557faf28de2e9b5cc7ddc436e6b9f751c4c009d",
+      "patch_id": "079098bafad5f7c4166559bdb4f38e7b13a1d151",
+      "files": [
+        "custom/h264_dpb.py",
+        "custom/test_h264_dpb.py"
+      ],
+      "tests": [
+        "custom/test_h264_dpb.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: gemeldete Szene 0 von 634 Bildern falsch, vorher 25; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; behebt die VLC-Artefakte im regulaeren Decoder; BUG-001 bleibt Pflicht",
+      "patch_datei": "patches/0020-NM-NVDEC-H264-DPB-SLOT-a-reference-keeps-its-dpb-slo.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENCVT-USERD-READBACK",
+      "component": "libnvencvt (BUG-001)",
+      "description": "read GPPut back before ringing the doorbell",
+      "depends_on": [
+        "BUG-001"
+      ],
+      "reference_commit": "e3304ef7444f0682095e7a98805f9f358312225d",
+      "patch_id": "358b79b4d4ea30152851f225f6b724b10ae1dc58",
+      "files": [
+        "vendor/nvenc/src/channel.c"
+      ],
+      "tests": [],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 von 88, vorher 3 von 72; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen; BUG-001-Paar neu bauen",
+      "patch_datei": "patches/0021-NM-NVENCVT-USERD-READBACK-read-GPPut-back-before-rin.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-VT-ENCODER-RATE",
+      "component": "NVMTL",
+      "description": "AverageBitRate and DataRateLimits for the NVENC encoders",
+      "depends_on": [
+        "NM-VT-ENCODER-QUERY"
+      ],
+      "reference_commit": "4389bc774e83a1e4a0b0c09de1eb7011928910d2",
+      "patch_id": "fe10f3aa17db8abc32cb4df7eeae163e9bb81520",
+      "files": [
+        "plugin/NVMTLEncoderQuery.m",
+        "plugin/NVMTLEncoderRate.m",
+        "tools/test_encoder_query.py",
+        "tools/test_encoder_rate.py"
+      ],
+      "tests": [
+        "tools/test_encoder_rate.py",
+        "tools/test_encoder_query.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 2, 8 und 20 Mbit/s ergeben 2,06, 8,37 und 20,43; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0022-NM-VT-ENCODER-RATE-AverageBitRate-and-DataRateLimits.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-VIDEO-FD-DETACH",
+      "component": "fuenf geschlossene Videobibliotheken",
+      "description": "detach a connection before the closed video providers pool it",
+      "depends_on": [
+        "NM-NVDEC-H264-DPB-SLOT",
+        "NM-NVENC-H264-ZERO-FILL",
+        "NM-NVENC-USERD-READBACK",
+        "NM-HEVC-USERD-READBACK"
+      ],
+      "reference_commit": "1ec4de1b9aee40cfee5cb540e0316bd5d8923426",
+      "patch_id": "1ce396f3e0b81aa4bd125637579ce80b35310c1a",
+      "files": [
+        "custom/fd_detach.py",
+        "custom/test_fd_detach.py"
+      ],
+      "tests": [
+        "custom/test_fd_detach.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 0 Zuordnungsfehler, vorher 18; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0024-NM-VIDEO-FD-DETACH-detach-a-connection-before-the-cl.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENC-SESSIONS",
+      "component": "NVMTL und NVENC (geschlossen)",
+      "description": "up to three H.264 and three HEVC sessions in a process",
+      "depends_on": [
+        "NM-VT-ENCODER-RATE",
+        "NM-NVENC-H264-ZERO-FILL",
+        "NM-VIDEO-FD-DETACH"
+      ],
+      "reference_commit": "4425ce7b723fb4fc8bca0ebb2a19c1647a252617",
+      "patch_id": "69fbe6e81a820a87caefd848f74bcf9cd6065f59",
+      "files": [
+        "custom/nvenc_sessions.py",
+        "custom/test_nvenc_sessions.py",
+        "plugin/NVMTLEncoderRate.m"
+      ],
+      "tests": [
+        "custom/test_nvenc_sessions.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 60 Sitzungen bitgleich; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen nur mit NM-VIDEO-FD-DETACH; als letzter Schritt vor dem Signieren",
+      "patch_datei": "patches/0023-NM-NVENC-SESSIONS-up-to-three-H.264-and-three-HEVC-s.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-AIR-REPAIR-GROUP",
+      "component": "NVMTL",
+      "description": "SIMD, quad and atomic functions the translator refuses",
+      "depends_on": [
+        "NM-GL-UNIFORM-SLOT"
+      ],
+      "reference_commit": "0c376ce07351efbd277c2412936d20622ddc6aed",
+      "patch_id": "405d8d8303a812bd59af5fc8d422e2ac1e3ca380",
+      "files": [
+        "plugin/NVMTLLibraryLoad.m",
+        "plugin/nvmtl_air_repair.m",
+        "tools/test_air_repair.py"
+      ],
+      "tests": [
+        "tools/test_air_repair.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 719 Gruppen- und 76 Atomic-Faelle; Ablehnungen 108 auf 26 und 252 auf 20; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "Uebergang, bis der Rust-Uebersetzer es kann",
+      "patch_datei": "patches/0025-NM-AIR-REPAIR-GROUP-SIMD-quad-and-atomic-functions-t.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-TRANSLATE-REFUSAL-CACHE",
+      "component": "NVMTL",
+      "description": "a slow refusal is not repeated at every start",
+      "depends_on": [
+        "NM-AIR-REPAIR-GROUP"
+      ],
+      "reference_commit": "0bc3bd3ce9b554d50347f61ae179517935a66357",
+      "patch_id": "a687a94ae7ec9554062e9f9b18971b5ae0646b46",
+      "files": [
+        "plugin/NVMTLLibraryLoad.m",
+        "tools/test_refusal_cache.py"
+      ],
+      "tests": [
+        "tools/test_refusal_cache.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: 607 ms beim ersten, 43 ms beim zweiten Start; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0026-NM-TRANSLATE-REFUSAL-CACHE-a-slow-refusal-is-not-rep.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-PRECISE-MATH",
+      "component": "NVMTL",
+      "description": "Metal's precise functions keep their bounds, fma stays one operation",
+      "depends_on": [
+        "NM-TRANSLATE-REFUSAL-CACHE"
+      ],
+      "reference_commit": "a78e152be3e21a4d7b62061140706ef5fb9e803e",
+      "patch_id": "79a7f0dcc57369fc0c4a6235a2ea308ea4cb7466",
+      "files": [
+        "plugin/NVMTLDevice.m",
+        "plugin/NVMTLLibraryLoad.m",
+        "plugin/nvmtl_air_math.h",
+        "plugin/nvmtl_air_math.inc",
+        "plugin/nvmtl_air_math.m",
+        "plugin/nvmtl_air_math.metal",
+        "tools/gen_air_math.py",
+        "tools/test_air_math.py",
+        "tools/test_air_repair.py"
+      ],
+      "tests": [
+        "tools/test_air_math.py",
+        "tools/test_air_repair.py"
+      ],
+      "hardware_acceptance": "Testprozess auf der RTX 5080 2027-01-01: alle Funktionen in Metals Grenzen, groesster Fehler 3,3 ulp; eingebaut und nach Neustart vom Nutzer abgenommen 2027-01-01; Langzeittest offen",
+      "empfehlung": "Uebergang, bis der Rust-Uebersetzer es kann",
+      "patch_datei": "patches/0028-NM-PRECISE-MATH-Metal-s-precise-functions-keep-their.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-GB203-VP9",
+      "component": "libnvencvt (BUG-001)",
+      "description": "hardware VP9 on RTX 50 cards, behind NVENCVT_BLACKWELL_VP9DEC=1",
+      "depends_on": [
+        "NM-NVENCVT-USERD-READBACK",
+        "BUG-001"
+      ],
+      "reference_commit": "d7174192258a6b06f553969187d51762379caca3",
+      "patch_id": "67f536ac16231d7ca3e655cb12a48cb6205bc382",
+      "files": [
+        "tools/test_nvdec_class.py",
+        "tools/test_nvencvt_selection.py",
+        "vendor/nvenc/src/av1dec.c",
+        "vendor/nvenc/src/av1dec.h",
+        "vendor/nvenc/src/nvdec_class.h",
+        "vendor/nvenc/src/vp9dec.c",
+        "vendor/nvenc/src/vp9dec.h",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvdec_class.py",
+        "tools/test_vp9_layout.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "hardware_acceptance": "im Testprozess bitgleich (8 Bit); eingebaut, aber abgeschaltet; am installierten Stand S mit Schalter drei Stroeme ohne Fehler",
+      "empfehlung": "uebernehmen, abgeschaltet; nur zusammen mit 0033 und 0034",
+      "patch_datei": "patches/0029-NM-NVDEC-GB203-VP9-hardware-VP9-on-RTX-50-cards-behi.patch",
+      "in_stand_U": true,
+      "vorgabe": "abgeschaltet",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-H264-RBSP",
+      "component": "NVDEC-H264",
+      "description": "each session of the closed H.264 decoder unescapes into its own buffer",
+      "depends_on": [
+        "NM-NVDEC-H264-DPB-SLOT",
+        "NM-VIDEO-FD-DETACH"
+      ],
+      "reference_commit": "5e2f49a1ce59b737cfcdce20270f6c38f5bbf6cb",
+      "patch_id": "0c9b413ab82ee7e7a0365e95af65da06c05dcdee",
+      "files": [
+        "custom/h264dec_rbsp.py",
+        "custom/test_h264dec_rbsp.py"
+      ],
+      "tests": [
+        "custom/test_h264dec_rbsp.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0030-NM-NVDEC-H264-RBSP-each-session-of-the-closed-H.264-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENCVT-PARSER-STATE",
+      "component": "NVENCVT",
+      "description": "no parser state shared between sessions",
+      "depends_on": [
+        "BUG-001",
+        "NM-NVENCVT-USERD-READBACK"
+      ],
+      "reference_commit": "ae3ec83527bc603074a16197a21d5811d3382238",
+      "patch_id": "216cad8f26cfec2ab4ba0597a2ae91e8a0ce63b0",
+      "files": [
+        "vendor/nvenc/src/av1dec.c",
+        "vendor/nvenc/src/h264parse.c",
+        "vendor/nvenc/src/hevcparse.c",
+        "vendor/nvenc/src/rm.c"
+      ],
+      "tests": [
+        "tools/test_nvenc_parsers.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0031-NM-NVENCVT-PARSER-STATE-no-parser-state-shared-betwe.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-H264-DECODER-CHOICE",
+      "component": "NVENCVT",
+      "description": "the regular H.264 decoder again, ours where it cannot",
+      "depends_on": [
+        "BUG-001",
+        "NM-NVDEC-H264-DPB-SLOT",
+        "NM-NVDEC-H264-RBSP",
+        "NM-NVENCVT-PARSER-STATE",
+        "NM-NVDEC-GB203-VP9"
+      ],
+      "reference_commit": "550740a0a9787b99871f7622f6377ec3a1e3100d",
+      "patch_id": "d46b130d6070298de7f2350e8fff90656ff95b1b",
+      "files": [
+        "tools/test_h264_choice.py",
+        "vendor/nvenc/vt/nvencvt_choice.h",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_h264_choice.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen; BUG-001 bleibt als Rueckfall zwingend",
+      "patch_datei": "patches/0032-NM-H264-DECODER-CHOICE-the-regular-H.264-decoder-aga.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-GB203-VP9-10BIT",
+      "component": "NVENCVT",
+      "description": "name the depth of the references",
+      "depends_on": [
+        "NM-NVDEC-GB203-VP9"
+      ],
+      "reference_commit": "c549e973bbb76731a910b076512947ee49f9d910",
+      "patch_id": "8b000792a7c002df27d5385a0a8f91d94b6a240a",
+      "files": [
+        "tools/test_nvdec_class.py",
+        "vendor/nvenc/src/nvdec_class.h",
+        "vendor/nvenc/src/vp9dec.c",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvdec_class.py"
+      ],
+      "hardware_acceptance": "im Testprozess bitgleich; eingebaut, aber abgeschaltet",
+      "empfehlung": "uebernehmen, abgeschaltet",
+      "patch_datei": "patches/0033-NM-NVDEC-GB203-VP9-10BIT-name-the-depth-of-the-refer.patch",
+      "in_stand_U": true,
+      "vorgabe": "abgeschaltet",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-GB203-AV1",
+      "component": "NVENCVT",
+      "description": "AV1 with references at any width, 8 and 10 bits; long streams",
+      "depends_on": [
+        "NM-NVDEC-GB203-VP9-10BIT"
+      ],
+      "reference_commit": "f6d086874e6e7739905daff97f835143a6c07bb5",
+      "patch_id": "6b49750aed193e76edf0dc700d0e1ce0dcf5adb6",
+      "files": [
+        "tools/test_nvdec_class.py",
+        "vendor/nvenc/src/av1dec.c",
+        "vendor/nvenc/src/av1dec.h",
+        "vendor/nvenc/src/nvdec_class.h",
+        "vendor/nvenc/src/vp9dec.c",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvdec_class.py"
+      ],
+      "hardware_acceptance": "im Testprozess bitgleich (8 und 10 Bit); eingebaut, aber abgeschaltet",
+      "empfehlung": "uebernehmen, abgeschaltet",
+      "patch_datei": "patches/0034-NM-NVDEC-GB203-AV1-AV1-with-references-at-any-width-.patch",
+      "in_stand_U": true,
+      "vorgabe": "abgeschaltet",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-H264-SIZE",
+      "component": "NVDEC-H264",
+      "description": "the regular H.264 decoder refuses picture sizes the engine does not decode",
+      "depends_on": [
+        "NM-NVDEC-H264-RBSP"
+      ],
+      "reference_commit": "8165189d0ff0182ec3669b39d3c54e701abeff81",
+      "patch_id": "4a3f241b740e9232d7f96c364eb379fbb45feed0",
+      "files": [
+        "custom/h264dec_size.py",
+        "custom/test_h264dec_size.py"
+      ],
+      "tests": [
+        "custom/test_h264dec_size.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0035-NM-NVDEC-H264-SIZE-the-regular-H.264-decoder-refuses.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENCVT-H264-GRAY",
+      "component": "NVENCVT",
+      "description": "monochrome H.264, and no pictures narrower than 48 pixels",
+      "depends_on": [
+        "BUG-001",
+        "NM-NVENCVT-PARSER-STATE"
+      ],
+      "reference_commit": "26eedd18416c5a879020cc1e4ab46b13c80c6549",
+      "patch_id": "bcae3e0b4a03ecbf208258997d1a3834ec78c3a3",
+      "files": [
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_h264_choice.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0036-NM-NVENCVT-H264-GRAY-monochrome-H.264-and-no-picture.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-GB203-HEVC-REXT",
+      "component": "NVENCVT",
+      "description": "HEVC 4:2:2 and 4:4:4, 8 and 10 bits, on Blackwell (opt-in)",
+      "depends_on": [
+        "NM-NVDEC-GB203-AV1",
+        "NM-H264-DECODER-CHOICE"
+      ],
+      "reference_commit": "d5231792cf7c4a37ea5d42a47dc1deffb8e74354",
+      "patch_id": "e8540b174b40e4b9f17a2c18bbb638bde8484c1d",
+      "files": [
+        "tools/test_nvdec_class.py",
+        "vendor/nvenc/src/hevcdec.c",
+        "vendor/nvenc/src/hevcdec.h",
+        "vendor/nvenc/src/nvdec_class.h",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvdec_class.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "hardware_acceptance": "im Testprozess 23 Stroeme bitgleich; vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen; Vorgabe folgt aus NM-NVDEC-GB203-HEVC-DEFAULT",
+      "patch_datei": "patches/0037-NM-NVDEC-GB203-HEVC-REXT-HEVC-4-2-2-and-4-4-4-8-and-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVENC-RATE-MODES",
+      "component": "NVMTL",
+      "description": "constant and variable bit rate, QP bounds, and hard limits that hold",
+      "depends_on": [
+        "NM-VT-ENCODER-RATE",
+        "NM-NVENC-SESSIONS"
+      ],
+      "reference_commit": "0dd622eb2b0620c10fa0944441aef525e2d25f13",
+      "patch_id": "1937ce66faaf170d8ca884e05842c20c0faa7a46",
+      "files": [
+        "plugin/NVMTLEncoderRate.m",
+        "tools/test_encoder_rate.py"
+      ],
+      "tests": [
+        "tools/test_encoder_rate.py",
+        "tools/test_encoder_query.py"
+      ],
+      "hardware_acceptance": "vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen",
+      "empfehlung": "uebernehmen",
+      "patch_datei": "patches/0038-NM-NVENC-RATE-MODES-constant-and-variable-bit-rate-Q.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "tests",
+      "component": "Tests",
+      "description": "the HEVC switch and the seven rate properties",
+      "depends_on": [
+        "NM-NVDEC-GB203-HEVC-REXT",
+        "NM-NVENC-RATE-MODES"
+      ],
+      "reference_commit": "9761dc18ed35715f1628fc4448e9dee891a0a567",
+      "patch_id": "eae16f189b5706c74af0a46028a4a8c7ff8f362e",
+      "files": [
+        "tools/test_encoder_query.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "tests": [
+        "tools/test_encoder_query.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "hardware_acceptance": "entfaellt (nur Tests)",
+      "empfehlung": "mit uebernehmen, sinnvoll aufgeteilt auf 0037 und 0038; 0040 baut textlich darauf auf",
+      "patch_datei": "patches/0039-tests-the-HEVC-switch-and-the-seven-rate-properties.patch",
+      "in_stand_U": false,
+      "vorgabe": "nur Tests",
+      "introduced_in_stand_u": true
+    },
+    {
+      "id": "NM-NVDEC-GB203-HEVC-DEFAULT",
+      "component": "NVENCVT",
+      "description": "HEVC 4:2:2 and 4:4:4 on by default on GB203",
+      "depends_on": [
+        "NM-NVDEC-GB203-HEVC-REXT",
+        "tests"
+      ],
+      "reference_commit": "bdec2efbf8c4e242b3fdb6faed11b2f408a370f8",
+      "patch_id": "8d1609ae0497c6055cf9c97d08e02fc226c462cb",
+      "files": [
+        "tools/test_nvdec_class.py",
+        "tools/test_nvencvt_selection.py",
+        "vendor/nvenc/src/hevcdec.c",
+        "vendor/nvenc/src/hevcdec.h",
+        "vendor/nvenc/src/hevcparse.c",
+        "vendor/nvenc/src/hevcparse.h",
+        "vendor/nvenc/src/nvdec_class.h",
+        "vendor/nvenc/vt/nvencvt_dec.c"
+      ],
+      "tests": [
+        "tools/test_nvdec_class.py",
+        "tools/test_nvencvt_selection.py"
+      ],
+      "hardware_acceptance": "63 unbeschaedigte Stroeme, 2636 Bilder, 0 falsch; vom Nutzer abgenommen 2027-01-01 (Stand U); Langzeittest offen; im Dekodierdienst (QuickTime Player) ohne Wirkung, siehe UEBERGABE Abschnitt 7",
+      "empfehlung": "uebernehmen nach Langzeittest",
+      "patch_datei": "patches/0040-NM-NVDEC-GB203-HEVC-DEFAULT-HEVC-4-2-2-and-4-4-4-on-.patch",
+      "in_stand_U": true,
+      "vorgabe": "aktiv",
+      "introduced_in_stand_u": true
     }
   ],
   "built_only": {
@@ -1187,63 +2133,63 @@
         "NM-ELD": {
           "state": "applied",
           "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
             "kexts/NVRMFB/nvrm_eld.h": "e4650a94dcce028cc63a959fae4cf78dd50288409aa208997e7957ab1c26aace"
           }
         },
         "NM-HOME": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
-            "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-allocation-table.h": "8e9cac1786787923d83d5e6b108e702e7c2bce0d899b27b91d17e9a96c2cf0ec"
           }
         },
         "NM-VBLANK-TRACE": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
           }
         },
         "NM-READY": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89"
           }
         },
         "NM-CONTENDED": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89",
             "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
           }
         },
         "NM-DEFAULTS": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89"
           }
         },
         "NM-CACHE16": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59"
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89"
           }
         },
         "NM-GATE-TRACE": {
           "state": "applied",
           "files": {
-            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
+            "kexts/NVRM/nvrm-flicker-trace.h": "d64b5aebbbb418a3ec206bb74d5f2f8357b7a289d2f73ac474ff27c5adfd4bbe"
           }
         },
         "NM-MULTIHEAD": {
           "state": "applied",
           "files": {
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
           }
         },
         "NM-AUDIO-PLIST": {
@@ -1255,8 +2201,8 @@
         "NM-NVKMS-BUILD": {
           "state": "applied",
           "files": {
-            "build/build_kms620.sh": "c9db5afa959311926c3f563394707c6d9a59dc232f29e0ac23ecef1dad57b4d6",
-            "build/build_rm620.sh": "359bd31bdbc12a79586477bb47598d4feb7a3757cf25994904a440d96eccb7c9"
+            "build/build_rm620.sh": "359bd31bdbc12a79586477bb47598d4feb7a3757cf25994904a440d96eccb7c9",
+            "build/build_kms620.sh": "c9db5afa959311926c3f563394707c6d9a59dc232f29e0ac23ecef1dad57b4d6"
           }
         },
         "UP-YUV420": {
@@ -1279,19 +2225,19 @@
             "tools/test_decode_delegation.py"
           ],
           "files": {
-            "build/build_nvencvt.sh": "84971c1e5d1f82f857b074b991bfc1ddb6f8c9035805b455111a1231f61b37af",
-            "plugin/NVMTLDevice.m": "2522d5902d18a524aee0e7e210934240a603631ea964075f4376a7377d97c8b6",
+            "tools/test_nvencvt_selection.py": "e5cab804fb0da1301bd7c5bd4039f99d548d88e9243a0e7c229ea628d457f67b",
             "tools/test_nvencvt_blackwell.py": "ae3489479874eeaced195247c1ae1409778151b0e48b0088b46f876e5da86566",
-            "tools/test_nvencvt_selection.py": "e6360a0822b80367800d6c2550f91a89d9793ae9d23628195a1c3a82332d11ef",
-            "vendor/nvenc/vt/nvencvt_dec.c": "34130897d78a6ca76397c05c31a8d24ad092185041053316c0e1c1b0c0865931"
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "plugin/NVMTLDevice.m": "97ad78a553e67e41601176dc7812e8cbb67edbb56b7ed630a531a882f3e9cc6d",
+            "build/build_nvencvt.sh": "84971c1e5d1f82f857b074b991bfc1ddb6f8c9035805b455111a1231f61b37af"
           }
         },
         "NM-WAKE-ACK-TRACE": {
           "state": "applied",
           "reference_commit": "7d7d2931e632460a8bed6fcc6bd1bacb504df6c9",
           "files": {
-            "custom/WAKE-RECOVERY-018.md": "a2c58a5c582cf36962de4381fba8612d3e03ecf2e8089da3d5f43e506eba1117",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
+            "custom/WAKE-RECOVERY-018.md": "a2c58a5c582cf36962de4381fba8612d3e03ecf2e8089da3d5f43e506eba1117"
           },
           "tests": [
             "tools/test_family_wake.py"
@@ -1302,7 +2248,7 @@
           "reference_commit": "27213fd6c48a1ba08ad51965a4752adb6cc521bc",
           "files": {
             "custom/WAKE-NOTIFIER-020.md": "5e41d6cfb0237e9986164d701aeae3b6e854d2a8116a571c8bb227bb97fd1c3f",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
           },
           "tests": [
             "tools/test_family_wake.py"
@@ -1312,11 +2258,11 @@
           "state": "applied",
           "reference_commit": "40dac437bcbcd573dd97ecbfbbdf1436838b1da0",
           "files": {
+            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580",
             "custom/WAKE-AUDIO-021.md": "91aa7dd4f6007aa1fd667c8a8671ae9d26e3691c78071b48cf22693153a976dc",
-            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "tools/test_display_power_retry.py": "2e8e8fdc36798acafeaab21afe6def605cbc977679bb2b8abedc52d9d6d06e53",
-            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580"
+            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26"
           },
           "tests": [
             "tools/test_family_wake.py",
@@ -1328,12 +2274,12 @@
           "reference_commit": "8e5ddcc727dd657952db74830aaf2c6a720da4fb",
           "files": {
             "custom/WAKE-CODEC-022.md": "e0bdeda675641b23b0b93fe08c3eb3b14fa3b31ac7ae5bfbae28bebff16ead09",
-            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
-            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
-            "tools/test_audio_wake_guard.py": "35f897509736fef3428c70e7f8b2eb318a7dc64f585be21847e5ea0ae9e57984",
+            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "tools/test_display_power_retry.py": "2e8e8fdc36798acafeaab21afe6def605cbc977679bb2b8abedc52d9d6d06e53",
-            "tools/test_family_wake.py": "1e7db3c8ced579e8699ea3857ca5ce41bc3278d3c4c61658cb59c8a41fa72580"
+            "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "tools/test_audio_wake_guard.py": "35f897509736fef3428c70e7f8b2eb318a7dc64f585be21847e5ea0ae9e57984"
           },
           "tests": [
             "tools/test_audio_wake_guard.py",
@@ -1360,12 +2306,12 @@
           "state": "applied",
           "reference_commit": "4e3ba41ae20fba84cdefb908f1ae5ee021210f72",
           "files": {
+            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "custom/WAKE-HDA-TRANSPORT-024.md": "d09d1ad320eb5296a3b870c47399dc5b775ec7604ebda2283f7e2260d39ad9fe",
-            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
             "kexts/NVRMFB/fb/nvrm-family-wake.h": "01eb01a1a9b7a809d1461fcb4006adc51dbf4f9ce3e9c682260f5bb063c67a26",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
-            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9",
-            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214"
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
+            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9"
           },
           "tests": [
             "tools/test_hda_trace.py"
@@ -1375,10 +2321,10 @@
           "state": "applied",
           "reference_commit": "a7cb24d5712c13da4a7d17fd827a944382f0bb77",
           "files": {
+            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214",
             "custom/WAKE-HDA-IRQ-025.md": "7928146391ebdd8f3b4e125156fa2439b41c7a5adb67938fbd435ec2684508d2",
             "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
-            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9",
-            "tools/test_hda_trace.py": "9bd3919a2f6c402114f753d55532f8cf275b4b1027b06f0756d22c0c38d39214"
+            "kexts/NVRMFB/fb/nvrm-hda-trace.h": "2b58127ccd8a0df607cce9e275730ef7db08b2ee493e6a10a6aa0d3377965fe9"
           },
           "tests": [
             "tools/test_hda_trace.py"
@@ -1401,9 +2347,9 @@
           "state": "applied",
           "reference_commit": "110ffe4df883a923088ec670c37ca03e8cdef712",
           "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
-            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de"
+            "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80"
           },
           "tests": [
             "tools/test_hda_msi_timing.py"
@@ -1426,8 +2372,8 @@
           "state": "applied",
           "reference_commit": "925974a4cde01455c1fbbac2526a849a041b538d",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
-            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8"
           },
           "tests": [
             "tools/test_hda_msi_timing.py"
@@ -1439,8 +2385,8 @@
           "files": {
             "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
-            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
-            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
           },
           "tests": [
             "tools/test_hda_msi_timing.py",
@@ -1451,9 +2397,9 @@
           "state": "applied",
           "reference_commit": "81e7ce778180520a097d4f1a3fcb7cb1f7fc36db",
           "files": {
-            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
             "kexts/NVRMFB/fb/nvrm-audio-auto.inc": "b93290e87eaa53ac10e0fb92d91fc0387e97c8b3026c4053ccfe7c68e659bd80",
-            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e2b09d74a35bce3c8bd1e5e962dd0581e0f7135d2d9a8ce1db31fcd72b1531de",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
           },
           "tests": [
@@ -1467,21 +2413,21 @@
           "state": "applied",
           "reference_commit": "d156d44a050dc0336a9e3f7ecb240c8efe7409e8",
           "files": {
+            "kexts/NVRM/nv_dma_segments.h": "7bc2396d2fafcd7ae0bbc1d87ef3fb8a4256d37f60ece63b589ebd28b82a8cb3",
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
+            "tools/test_nvrm_pageoff_lifecycle.c": "a5bc9e8402062ceacae04f2ac7d4e38d3686f61fc9ebf1a79df3b42e7d16dae3",
+            "kexts/NVRM/nvrm_pageoff_lifecycle.h": "47de636ead9ed2eecc622039979df0e37c2398117da1c4f334e7a9b159bcfef7",
+            "kexts/NVRMFB/nvrm_surfshare_abi.h": "5671b0e5d91369f10935c4c9c4231b62b4a7af502e68758708684273037c10cc",
+            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "kexts/NMIntelFB/intelfb.cpp": "68bbbfb351991fa0151352c9d4662ffe00a0124e98f482ead634b0f22368e877",
             "kexts/NVRM/Info.plist": "60a127d44eb2c8d331b68c4125c85eb6337fe6002d3f611a7cd9c94df9603b13",
-            "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
-            "kexts/NVRM/accel/nvrm-accel.cpp": "3999419134ad7daa77bd4673c9a1226afbd87f06816c175778d5dd7adb64ef59",
-            "kexts/NVRM/nv-xnu.h": "cf8599f9251cdc9d514cb380fc3e7b35b9094fed26373c6d40e2a04d93f5c3a6",
-            "kexts/NVRM/nv_dma_segments.h": "7bc2396d2fafcd7ae0bbc1d87ef3fb8a4256d37f60ece63b589ebd28b82a8cb3",
-            "kexts/NVRM/nvrm_pageoff.c": "b085801cc44aa994ea5ea109bdfcdc5503ba6c8e2eb0ea7128a4919a07fab294",
-            "kexts/NVRM/nvrm_pageoff_lifecycle.h": "47de636ead9ed2eecc622039979df0e37c2398117da1c4f334e7a9b159bcfef7",
-            "kexts/NVRM/nvrm_surfshare.cpp": "7bf03061b5b47d83ccbb0e757d451e4db94ef76ea4d6b32162f66231accc25ce",
             "kexts/NVRM/nvrm_surfshare_abi.h": "fbff31b8633b1e19bf17160b25ca881635121163e1ac39d1478cf4605edaad96",
-            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
             "kexts/NVRM/patches/620-pageoff-dma-retirement.patch": "91a252262aafc39c8e40cf5e14d659372c9f40ca0c04c0812166e69d1f7af0a3",
-            "kexts/NVRMFB/nvrm_surfshare_abi.h": "5671b0e5d91369f10935c4c9c4231b62b4a7af502e68758708684273037c10cc",
-            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3",
-            "tools/test_nvrm_pageoff_lifecycle.c": "a5bc9e8402062ceacae04f2ac7d4e38d3686f61fc9ebf1a79df3b42e7d16dae3"
+            "kexts/NVRM/nv-xnu.h": "cf8599f9251cdc9d514cb380fc3e7b35b9094fed26373c6d40e2a04d93f5c3a6",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89",
+            "kexts/NVRM/nvrm_pageoff.c": "67b6befb85460f0a6a3567e4a2f01dd149e83433ec5610d54ffe594e0acd15aa",
+            "kexts/NVRM/nvrm_surfshare.cpp": "7bf03061b5b47d83ccbb0e757d451e4db94ef76ea4d6b32162f66231accc25ce",
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3"
           },
           "tests": [
             "tools/test_nv_dma_segments.cpp",
@@ -1492,8 +2438,8 @@
           "state": "applied",
           "reference_commit": "cf6f468fa2a07a5f337b69f1a81ffd52a24771f7",
           "files": {
-            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959",
-            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3"
+            "tools/test_nv_dma_segments.cpp": "a32249ea218d4c0488fb486862b5f98aabb17ebb53658fd46f6096747eaa02f3",
+            "kexts/NVRM/os-xnu2.cpp": "fc7141cfd0174b8b816e42a602a2709131ac4c5fd9077006fd8e4673fc586959"
           },
           "tests": [
             "tools/test_nv_dma_segments.cpp"
@@ -1505,8 +2451,8 @@
           "files": {
             "kexts/NVRM/NVRM.cpp": "161f309d61fe157bbb2e437c01ec54cb478d0afc4bc53166e933c0ced560a5e8",
             "kexts/NVRM/nvrm_hda_msi_policy.h": "9035b7504ead501a033f609d325d10ec3fa187fb7ce65441786a29670d73a3be",
-            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3",
-            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34"
+            "tools/test_hda_msi_timing.py": "18bd4919cd2264db9d63b0576fd0e1a319f89da60fd62e90e8e49865421c1f34",
+            "tools/test_hda_msi_repair.cpp": "62e8e3727c22d2ceccd7aa15f4db5c25a0fcea8ad57238f0ad618afb7b55ecf3"
           },
           "tests": [
             "tools/test_hda_msi_repair.cpp",
@@ -1518,13 +2464,13 @@
         "NM-HEVC-USERD-READBACK": {
           "state": "applied",
           "files": {
-            "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
-            "custom/hevc_submit.py": "1f58dedfac44795a1f3d9fa0a227a4bcef1ef9c6dce625622bd5066b489ab069",
-            "custom/port.py": "2e0687d9b8d559f5e6c38b0cbb370a6eb4c161330a6349ea55c7bcd3460d481c",
-            "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
-            "custom/test_hevc_submit.py": "5a56b0db4031658df3f95c2c5854046b788aef44548a654b17b5ba7312af6b1d",
             "custom/diagnostics/test_vt_decode.py": "a05229a553869db7bfda04117aa04564bc2fdeefaa81d2ce9dcc0069e4d6c402",
-            "custom/diagnostics/check_vt_decode.py": "f873dd3d2e5ec89423aa77d3229bdc336089f00b0a05680f1ce68c904d468f4e"
+            "custom/diagnostics/check_vt_decode.py": "f873dd3d2e5ec89423aa77d3229bdc336089f00b0a05680f1ce68c904d468f4e",
+            "custom/preflight.py": "4cf2b217a5bf0157d3fbc295de4a400d04242a16a9cb8b01a1c40515605e6b2e",
+            "custom/hevc_submit.py": "1f58dedfac44795a1f3d9fa0a227a4bcef1ef9c6dce625622bd5066b489ab069",
+            "custom/port.py": "9620ee1872723c32b51fe6b58473cf261b08319b3ca705a4670e8fae64ea89b4",
+            "custom/build.py": "dcc6f670ff5b980662c49cda002f69194faaead4df2eb9161119b7773ff660a3",
+            "custom/test_hevc_submit.py": "5a56b0db4031658df3f95c2c5854046b788aef44548a654b17b5ba7312af6b1d"
           },
           "tests": [
             "custom/test_hevc_submit.py",
@@ -1534,11 +2480,11 @@
         "NM-NVENC-USERD-READBACK": {
           "state": "applied",
           "files": {
-            "custom/build.py": "ab86347431aa1f5025781472c02e7d126865c1f96528cbe5495f929215bcb25a",
             "custom/nvenc_submit.py": "eb5e02c15263c39e4a98c0ed2d6758bd21f1fd8ce70862ba9e15c385f832a1d9",
-            "custom/port.py": "2e0687d9b8d559f5e6c38b0cbb370a6eb4c161330a6349ea55c7bcd3460d481c",
-            "custom/preflight.py": "1773655bb8fe3e6c2236bb45f073767eb63b75d33ab6f4b6ee6583066f8ff2d5",
-            "custom/test_nvenc_submit.py": "7f31f2165922489928515378e5ae26297a030d38a9d506a7d7e371067b52c3ce"
+            "custom/preflight.py": "4cf2b217a5bf0157d3fbc295de4a400d04242a16a9cb8b01a1c40515605e6b2e",
+            "custom/test_nvenc_submit.py": "7f31f2165922489928515378e5ae26297a030d38a9d506a7d7e371067b52c3ce",
+            "custom/port.py": "9620ee1872723c32b51fe6b58473cf261b08319b3ca705a4670e8fae64ea89b4",
+            "custom/build.py": "dcc6f670ff5b980662c49cda002f69194faaead4df2eb9161119b7773ff660a3"
           },
           "tests": [
             "custom/test_nvenc_submit.py"
@@ -1548,11 +2494,493 @@
           "reference_commit": "016f1d7e2ac5c6cdd95cfd1cd18d63e876e551ef",
           "state": "applied",
           "files": {
-            "plugin/NVMTLObjects.m": "1114c3ec450cbd45d18835760ecba8b828f3260e332975d07dc94ba1c3b407df",
+            "plugin/NVMTLObjects.m": "d0c1f496b963f6fe89731316962e5271ddcddf67e515b2b7793008ef2d164070",
             "tools/test_pixel_sampler_varylink.py": "d4d960fbf0e3b93a48011e9e0ef29930d8068d0bfe0df84a60830368dd0c26b6"
           },
           "tests": [
             "tools/test_pixel_sampler_varylink.py"
+          ]
+        },
+        "NM-MODELIST": {
+          "state": "applied",
+          "reference_commit": "2201798338160c7982ee19ee1d38a1b6e36397b9",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_a2d.py"
+          ]
+        },
+        "NM-ASYNC-PER-HEAD": {
+          "state": "applied",
+          "reference_commit": "80e4acd1bdf2c9729bfbc3c62c61dae9cda3a582",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_korrekturen.py"
+          ]
+        },
+        "NM-SURFACE-OUT-LOG": {
+          "state": "applied",
+          "reference_commit": "a4d230175bc967787af3f8fe9c612ebc64bfc6ea",
+          "files": {
+            "plugin/NVMTLObjects.m": "d0c1f496b963f6fe89731316962e5271ddcddf67e515b2b7793008ef2d164070",
+            "tools/test_surface_publication.py": "a2ed810f37b3840657d9cc382553f7cfdb38a3068814976998662a4fc77a11fe"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_protokoll.py",
+            "tools/test_surface_publication.py"
+          ]
+        },
+        "NM-FAULT-RECOVER": {
+          "state": "applied",
+          "reference_commit": "2f710e8c119b3b5b615c1afac845831c6cdff16d",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_korrekturen.py"
+          ]
+        },
+        "NM-FAULT-RESET": {
+          "state": "applied",
+          "reference_commit": "38b5ab7f6290e15493b7cd1c9b82bd7046c72588",
+          "files": {
+            "tools/test_flip_latch_counters.py": "8d88246f9af9c7cd2fec21646a8b5f77a17a21a471825a3734a78ce5697f030f",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c",
+            "tools/test_flip_asleep.py": "a9595c96f13013b792b45dc67d8777411997b27bad0120179e1943c5ab671606"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_a2d.py",
+            "tools/test_flip_asleep.py",
+            "tools/test_flip_latch_counters.py"
+          ]
+        },
+        "NM-STAGE-SCATTERED": {
+          "state": "applied",
+          "reference_commit": "c6bf8369218795176624b576213c9e289e4399b3",
+          "files": {
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_geh.py"
+          ]
+        },
+        "NM-PAGEOFF-IOVA": {
+          "state": "applied",
+          "reference_commit": "4c413dd4725018288698590b37265a60d7e64e82",
+          "files": {
+            "kexts/NVRM/nvrm_pageoff_runs.h": "6e93160b50fbf757d0a346ca808a20f57d9123a16ddf2bfd803d76330290f780",
+            "kexts/NVRM/nvrm_pageoff.c": "67b6befb85460f0a6a3567e4a2f01dd149e83433ec5610d54ffe594e0acd15aa"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_f_pageoff.py",
+            "tools/test_nvrm_pageoff_lifecycle.c",
+            "tools/test_pageoff_hold.py"
+          ]
+        },
+        "NM-GATE-STATS": {
+          "state": "applied",
+          "reference_commit": "c569991cfa7c060c9ef2744b5384cf3d8fcabb6a",
+          "files": {
+            "tools/test_flip_latch_counters.py": "8d88246f9af9c7cd2fec21646a8b5f77a17a21a471825a3734a78ce5697f030f",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_geh.py",
+            "tools/test_flip_latch_counters.py"
+          ]
+        },
+        "NM-FLIP-WAIT-FREE": {
+          "state": "applied",
+          "reference_commit": "7d74a6eef1f2c710a94b7b14fabcdef0566d71e8",
+          "files": {
+            "tools/test_flip_latch_counters.py": "8d88246f9af9c7cd2fec21646a8b5f77a17a21a471825a3734a78ce5697f030f",
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_ij.py",
+            "tools/test_flip_latch_counters.py"
+          ]
+        },
+        "NM-GRANT-ZERO-FREE": {
+          "state": "applied",
+          "reference_commit": "7becfeb0632dc8e6d3d9ab5d4ae5be8eb54d9543",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_ij.py"
+          ]
+        },
+        "NM-PAGEOFF-UNLOCKED": {
+          "state": "applied",
+          "reference_commit": "e50ba0ea4034949d6ffa6f297d2dc05a2a5965b3",
+          "files": {
+            "tools/test_pageoff_hold.py": "68f5398863829a4a1f86b055e0b6f9efb9d6e6fd469dd11d63f1e35bfc17b31f",
+            "kexts/NVRM/accel/nvrm-accel.cpp": "7c52ae297996fb35930bec60ec3d93cdb358125a4e17def11cd5ee0dde518d89",
+            "tools/test_sysctl_allowlist.py": "6a9fd85c5b19ed42bce3bc6712de1534527b00581f47ed6836f2d855306a6073",
+            "docs/STUDIO-475-476.md": "ec7280ecac092db0689434deb90282f3c7c0895daba409c9dca3e263e9a2ce8a"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_k.py",
+            "tools/test_pageoff_hold.py",
+            "tools/test_accel_lock_owner.c"
+          ]
+        },
+        "NM-VRAM-FREE-GATE": {
+          "state": "applied",
+          "reference_commit": "f900058a41439baea7800b8da22a64e4761b311a",
+          "files": {
+            "kexts/NVRMFB/fb/nvrm-fb.cpp": "e836322defd7bad4d7aeb0a253eff17c430a1c3383c2c5d7ed8a1240b60b053c"
+          },
+          "tests": [
+            "custom/stand-u/tests/test_l.py"
+          ]
+        },
+        "NM-AIR-REPAIR": {
+          "state": "applied",
+          "reference_commit": "b40a55ed42160de8d37a16bb8c00322fa88e1276",
+          "files": {
+            "plugin/nvmtl_air_repair.m": "8801724aa971ddd986579d9bddf17a2e77b61863e0ced1290650f74211ffd9a2",
+            "plugin/NVMTLObjects.m": "d0c1f496b963f6fe89731316962e5271ddcddf67e515b2b7793008ef2d164070",
+            "tools/test_air_repair.py": "f5375057fcd3fb163bdc89dab38726a5d5130e26ae67e06edb4d94817c45e52b",
+            "plugin/nvmtl_air_repair.h": "1930f355092108c5313ae0b828f2212d0c3188bf1f867a9d608d0f53a82345a3",
+            "plugin/NVMTLDevice.m": "97ad78a553e67e41601176dc7812e8cbb67edbb56b7ed630a531a882f3e9cc6d",
+            "plugin/NVMTLLibraryLoad.m": "f29dd0e35a8543eae736ad167d3facbbddbf3ce1f465bb20793cdb6787ea11ed"
+          },
+          "tests": [
+            "tools/test_air_repair.py"
+          ]
+        },
+        "NM-GL-PRESENT": {
+          "state": "applied",
+          "reference_commit": "dbd323b475a5b79142ad1081c06fdc1e0e3aa4d9",
+          "files": {
+            "tools/test_gl_present.py": "8a78bf96d8c85116a24a0791e49f8deb13bbf7509fa2b24a0e7f38e83a2e1120",
+            "plugin/NVMTLGLPresent.m": "54d3c3ca858036f3f6c16a31042eb863607817edcaf2e48be0dfd3b30f52f647",
+            "plugin/NVMTLDevice.m": "97ad78a553e67e41601176dc7812e8cbb67edbb56b7ed630a531a882f3e9cc6d"
+          },
+          "tests": [
+            "tools/test_gl_present.py"
+          ]
+        },
+        "NM-VT-ENCODER-QUERY": {
+          "state": "applied",
+          "reference_commit": "5a59c4e522d6131a207e4db5e3cf526a9ec7c70c",
+          "files": {
+            "plugin/NVMTLEncoderQuery.m": "06c2fe231d699ab453dd99c72875e96637fed96f88050a5f76233160ea0e1a89",
+            "tools/test_encoder_query.py": "7261d9c94e8f869cad664c7b6d370684e34c022ae2623aa2440f371dc2b2a74c",
+            "plugin/NVMTLDevice.m": "97ad78a553e67e41601176dc7812e8cbb67edbb56b7ed630a531a882f3e9cc6d"
+          },
+          "tests": [
+            "tools/test_encoder_query.py"
+          ]
+        },
+        "NM-NVENC-H264-ZERO-FILL": {
+          "state": "applied",
+          "reference_commit": "8e05213d234fb8cf134238887b4e2aa565d824d2",
+          "files": {
+            "custom/test_h264_zero.py": "b69a47e4a7a33148b5b70abd8f6eb383d39558cc9a66b5148db874fe53a7f0bb",
+            "custom/h264_zero.py": "d4b4c70a51863193c74f4fa0e9afbd7fb03919ce5006e80b7058d9059d644508"
+          },
+          "tests": [
+            "custom/test_h264_zero.py"
+          ]
+        },
+        "NM-GL-UNIFORM-SLOT": {
+          "state": "applied",
+          "reference_commit": "338f1754abfa14903173d36b50aa41996d0e85ed",
+          "files": {
+            "plugin/nvmtl_air_repair.m": "8801724aa971ddd986579d9bddf17a2e77b61863e0ced1290650f74211ffd9a2",
+            "tools/test_air_repair.py": "f5375057fcd3fb163bdc89dab38726a5d5130e26ae67e06edb4d94817c45e52b"
+          },
+          "tests": [
+            "tools/test_air_repair.py"
+          ]
+        },
+        "NM-GL-INT-ATTRIB": {
+          "state": "applied",
+          "reference_commit": "469211c98125df075f14a6a052bb5e7689322813",
+          "files": {
+            "plugin/nvmtl_spv_int_inputs.h": "1a863b2a34df3024762ba65b4b2db9c2c54a3562c5621c03f6d0bd465d784f40",
+            "plugin/nvmtl_vk.c": "ab5ac909e6c4e1da281e5c6eb39b498ac20226402b6cc9dff813c3b59e8b705b",
+            "tools/test_spv_int_inputs.py": "6a81e728011003bbd23ffc8fe204e5d677371a94001f4fb1acdc639a6b4490e2"
+          },
+          "tests": [
+            "tools/test_spv_int_inputs.py"
+          ]
+        },
+        "NM-NVDEC-H264-USERD-READBACK": {
+          "state": "applied",
+          "reference_commit": "b440bf4f32e15e5004e4e4f5b54c0c47095433aa",
+          "files": {
+            "custom/h264dec_submit.py": "f82f046c33380a272d32bf1c8a1ea54384096f66e5d9e3ca96c296fbd1fd866e",
+            "custom/test_h264dec_submit.py": "47ca7db3644281a73ed7b63976d69821ccf0f48d46a10b0e1f0ff48e15a3a72f"
+          },
+          "tests": [
+            "custom/test_h264dec_submit.py"
+          ]
+        },
+        "NM-NVDEC-H264-DPB-SLOT": {
+          "state": "applied",
+          "reference_commit": "f557faf28de2e9b5cc7ddc436e6b9f751c4c009d",
+          "files": {
+            "custom/test_h264_dpb.py": "1a487dc0a6801a398753629823d02d85fed2b7c1ae044aa5edd0be1598dce546",
+            "custom/h264_dpb.py": "13e562a1a797fbf9cab8a16c0d088c2e54a644bd875caf473f990c0eefdb3c59"
+          },
+          "tests": [
+            "custom/test_h264_dpb.py"
+          ]
+        },
+        "NM-NVENCVT-USERD-READBACK": {
+          "state": "applied",
+          "reference_commit": "e3304ef7444f0682095e7a98805f9f358312225d",
+          "files": {
+            "vendor/nvenc/src/channel.c": "be4fcb8d8108d56034c25da73aca7fcb778a1bed5b9dda7af5dffdf0de8a1e53"
+          },
+          "tests": []
+        },
+        "NM-VT-ENCODER-RATE": {
+          "state": "applied",
+          "reference_commit": "4389bc774e83a1e4a0b0c09de1eb7011928910d2",
+          "files": {
+            "plugin/NVMTLEncoderRate.m": "80c9a94b8cae2a08adddb7e002337bdf1936323d7c3406aca926396994678aa2",
+            "plugin/NVMTLEncoderQuery.m": "06c2fe231d699ab453dd99c72875e96637fed96f88050a5f76233160ea0e1a89",
+            "tools/test_encoder_query.py": "7261d9c94e8f869cad664c7b6d370684e34c022ae2623aa2440f371dc2b2a74c",
+            "tools/test_encoder_rate.py": "ea76dd515c9798ca85a16da79d844f187e509bfc10da8d1df2a5654224af04d0"
+          },
+          "tests": [
+            "tools/test_encoder_rate.py",
+            "tools/test_encoder_query.py"
+          ]
+        },
+        "NM-VIDEO-FD-DETACH": {
+          "state": "applied",
+          "reference_commit": "1ec4de1b9aee40cfee5cb540e0316bd5d8923426",
+          "files": {
+            "custom/fd_detach.py": "815ecabb1ea170a8b3df0153312fe8c2450dc78ced6a372a31b2f1465aa04e4b",
+            "custom/test_fd_detach.py": "55de1b9a80087bbff09b7555997a1e6e45bfbad9c4d7777eb4474aee7ea747fc"
+          },
+          "tests": [
+            "custom/test_fd_detach.py"
+          ]
+        },
+        "NM-NVENC-SESSIONS": {
+          "state": "applied",
+          "reference_commit": "4425ce7b723fb4fc8bca0ebb2a19c1647a252617",
+          "files": {
+            "custom/test_nvenc_sessions.py": "082046479c09f9381e1f4a5fa6797d529e7888efd71180f4e8cd9b8e682342e1",
+            "custom/nvenc_sessions.py": "9bb07b4649f04ce9969b112008b78311091ffe9a20c15af7760e31d6b813ad02",
+            "plugin/NVMTLEncoderRate.m": "80c9a94b8cae2a08adddb7e002337bdf1936323d7c3406aca926396994678aa2"
+          },
+          "tests": [
+            "custom/test_nvenc_sessions.py"
+          ]
+        },
+        "NM-AIR-REPAIR-GROUP": {
+          "state": "applied",
+          "reference_commit": "0c376ce07351efbd277c2412936d20622ddc6aed",
+          "files": {
+            "plugin/nvmtl_air_repair.m": "8801724aa971ddd986579d9bddf17a2e77b61863e0ced1290650f74211ffd9a2",
+            "plugin/NVMTLLibraryLoad.m": "f29dd0e35a8543eae736ad167d3facbbddbf3ce1f465bb20793cdb6787ea11ed",
+            "tools/test_air_repair.py": "f5375057fcd3fb163bdc89dab38726a5d5130e26ae67e06edb4d94817c45e52b"
+          },
+          "tests": [
+            "tools/test_air_repair.py"
+          ]
+        },
+        "NM-TRANSLATE-REFUSAL-CACHE": {
+          "state": "applied",
+          "reference_commit": "0bc3bd3ce9b554d50347f61ae179517935a66357",
+          "files": {
+            "plugin/NVMTLLibraryLoad.m": "f29dd0e35a8543eae736ad167d3facbbddbf3ce1f465bb20793cdb6787ea11ed",
+            "tools/test_refusal_cache.py": "a2c577102c1356944a3363922381e527df97fb099ab59dd8106f1d6984bda617"
+          },
+          "tests": [
+            "tools/test_refusal_cache.py"
+          ]
+        },
+        "NM-PRECISE-MATH": {
+          "state": "applied",
+          "reference_commit": "a78e152be3e21a4d7b62061140706ef5fb9e803e",
+          "files": {
+            "plugin/nvmtl_air_math.inc": "1cf66c25f0d33855ceed793933c2578b4973fece7641f973469b2f149c1e2d36",
+            "plugin/nvmtl_air_math.m": "a3d1408c1711f353508eb53f40f9ce391bfa4234b37d5c55c5dc3cb190d1e2df",
+            "plugin/nvmtl_air_math.h": "33b0c029281199a0705c046be7def3c489b3c1fd52cafb0cdc59939e70d69cdb",
+            "tools/test_air_math.py": "937e4118234c74ce3ee33d7433c69504a6197db2b8bdf98e87d4da236d14344d",
+            "plugin/nvmtl_air_math.metal": "9dfc36cc5e66678b489f0b197f376666354d8d5bcac9c2b9354cd335f973230f",
+            "tools/test_air_repair.py": "f5375057fcd3fb163bdc89dab38726a5d5130e26ae67e06edb4d94817c45e52b",
+            "plugin/NVMTLDevice.m": "97ad78a553e67e41601176dc7812e8cbb67edbb56b7ed630a531a882f3e9cc6d",
+            "tools/gen_air_math.py": "15881c22c5a32c5b8e97e6ef734f701f60a4f44a1135817f19a5177de2689a50",
+            "plugin/NVMTLLibraryLoad.m": "f29dd0e35a8543eae736ad167d3facbbddbf3ce1f465bb20793cdb6787ea11ed"
+          },
+          "tests": [
+            "tools/test_air_math.py",
+            "tools/test_air_repair.py"
+          ]
+        },
+        "NM-NVDEC-GB203-VP9": {
+          "state": "applied",
+          "reference_commit": "d7174192258a6b06f553969187d51762379caca3",
+          "files": {
+            "vendor/nvenc/src/vp9dec.c": "9a6b342d8cda18432a8d5060896dbefdf8d51b3ffcd2b6580a20c14a768099bc",
+            "tools/test_nvencvt_selection.py": "e5cab804fb0da1301bd7c5bd4039f99d548d88e9243a0e7c229ea628d457f67b",
+            "vendor/nvenc/src/av1dec.h": "d7474b8d5c3d380347fe9f7c1f76c13e576be374583068c6a5ba69f98acbd96c",
+            "vendor/nvenc/src/vp9dec.h": "4b497c175b57eff6b7ef3ce695ea8d4809c0cd8fe8744e55967e29ec059a3c6d",
+            "vendor/nvenc/src/av1dec.c": "5a0c41febadde837f22eb4a737b01275c7d4bfcae8f2c25b47097ccfd52698ea",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "vendor/nvenc/src/nvdec_class.h": "f63e1a5b612a57242d8b588cc4589a28d9b346b876478565531fe617da7eea6f",
+            "tools/test_nvdec_class.py": "363d84fa030b728c46c80ed1945708842ba8087c0bc620357b25cd97ece29e38"
+          },
+          "tests": [
+            "tools/test_nvdec_class.py",
+            "tools/test_vp9_layout.py",
+            "tools/test_nvencvt_selection.py"
+          ]
+        },
+        "NM-NVDEC-H264-RBSP": {
+          "state": "applied",
+          "reference_commit": "5e2f49a1ce59b737cfcdce20270f6c38f5bbf6cb",
+          "files": {
+            "custom/h264dec_rbsp.py": "de53dc84df9268d6d0531323d7b92bb635dfcc2f647e44313e07d1bbe21eb8e4",
+            "custom/test_h264dec_rbsp.py": "7760afa70554da177301bf6f672b0dbc17a1d3166703dc712d4aae27113ca24b"
+          },
+          "tests": [
+            "custom/test_h264dec_rbsp.py"
+          ]
+        },
+        "NM-NVENCVT-PARSER-STATE": {
+          "state": "applied",
+          "reference_commit": "ae3ec83527bc603074a16197a21d5811d3382238",
+          "files": {
+            "vendor/nvenc/src/h264parse.c": "36e91a2ed02e5a5cecb163b5df313377a61e52fc872e72d728521f2db3ea3071",
+            "vendor/nvenc/src/rm.c": "d11b537ffa0e05906f1299e6401439d75a0f88a760a50b814944ac4be53f8170",
+            "vendor/nvenc/src/hevcparse.c": "0ec733d047fb9f4ac89940b600b590aa4b6b1d29dca3a46ad2753f8f429cee2a",
+            "vendor/nvenc/src/av1dec.c": "5a0c41febadde837f22eb4a737b01275c7d4bfcae8f2c25b47097ccfd52698ea"
+          },
+          "tests": [
+            "tools/test_nvenc_parsers.py"
+          ]
+        },
+        "NM-H264-DECODER-CHOICE": {
+          "state": "applied",
+          "reference_commit": "550740a0a9787b99871f7622f6377ec3a1e3100d",
+          "files": {
+            "vendor/nvenc/vt/nvencvt_choice.h": "2f9b798b3f26f96f28cf6eaaaf40964ad0c7e1d38a3a58846adfbd7151659eb6",
+            "tools/test_h264_choice.py": "5dd8de8e9926c2250bece793b5fb7233c057e2efacad8d20b1387e30223c71c5",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14"
+          },
+          "tests": [
+            "tools/test_h264_choice.py",
+            "tools/test_nvencvt_selection.py"
+          ]
+        },
+        "NM-NVDEC-GB203-VP9-10BIT": {
+          "state": "applied",
+          "reference_commit": "c549e973bbb76731a910b076512947ee49f9d910",
+          "files": {
+            "vendor/nvenc/src/vp9dec.c": "9a6b342d8cda18432a8d5060896dbefdf8d51b3ffcd2b6580a20c14a768099bc",
+            "vendor/nvenc/src/nvdec_class.h": "f63e1a5b612a57242d8b588cc4589a28d9b346b876478565531fe617da7eea6f",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "tools/test_nvdec_class.py": "363d84fa030b728c46c80ed1945708842ba8087c0bc620357b25cd97ece29e38"
+          },
+          "tests": [
+            "tools/test_nvdec_class.py"
+          ]
+        },
+        "NM-NVDEC-GB203-AV1": {
+          "state": "applied",
+          "reference_commit": "f6d086874e6e7739905daff97f835143a6c07bb5",
+          "files": {
+            "vendor/nvenc/src/vp9dec.c": "9a6b342d8cda18432a8d5060896dbefdf8d51b3ffcd2b6580a20c14a768099bc",
+            "vendor/nvenc/src/nvdec_class.h": "f63e1a5b612a57242d8b588cc4589a28d9b346b876478565531fe617da7eea6f",
+            "vendor/nvenc/src/av1dec.c": "5a0c41febadde837f22eb4a737b01275c7d4bfcae8f2c25b47097ccfd52698ea",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "vendor/nvenc/src/av1dec.h": "d7474b8d5c3d380347fe9f7c1f76c13e576be374583068c6a5ba69f98acbd96c",
+            "tools/test_nvdec_class.py": "363d84fa030b728c46c80ed1945708842ba8087c0bc620357b25cd97ece29e38"
+          },
+          "tests": [
+            "tools/test_nvdec_class.py"
+          ]
+        },
+        "NM-NVDEC-H264-SIZE": {
+          "state": "applied",
+          "reference_commit": "8165189d0ff0182ec3669b39d3c54e701abeff81",
+          "files": {
+            "custom/h264dec_size.py": "29514b10b3ad871748ca698dc14deeed35e99abac22fe35411bc99295ade41a0",
+            "custom/test_h264dec_size.py": "2a2424f363673fe6defab3e4b802329363f021d04fe3f8eca72756243e70c87f"
+          },
+          "tests": [
+            "custom/test_h264dec_size.py"
+          ]
+        },
+        "NM-NVENCVT-H264-GRAY": {
+          "state": "applied",
+          "reference_commit": "26eedd18416c5a879020cc1e4ab46b13c80c6549",
+          "files": {
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14"
+          },
+          "tests": [
+            "tools/test_h264_choice.py"
+          ]
+        },
+        "NM-NVDEC-GB203-HEVC-REXT": {
+          "state": "applied",
+          "reference_commit": "d5231792cf7c4a37ea5d42a47dc1deffb8e74354",
+          "files": {
+            "vendor/nvenc/src/hevcdec.c": "f941b3d53a3e9b70efb06d1106c394cbd943808efcfa104de0cccf1ba7416d39",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "vendor/nvenc/src/nvdec_class.h": "f63e1a5b612a57242d8b588cc4589a28d9b346b876478565531fe617da7eea6f",
+            "vendor/nvenc/src/hevcdec.h": "21474408e23804d773389095c2dc64ade329e6f5dc5df2c97ba6704f3b626e46",
+            "tools/test_nvdec_class.py": "363d84fa030b728c46c80ed1945708842ba8087c0bc620357b25cd97ece29e38"
+          },
+          "tests": [
+            "tools/test_nvdec_class.py",
+            "tools/test_nvencvt_selection.py"
+          ]
+        },
+        "NM-NVENC-RATE-MODES": {
+          "state": "applied",
+          "reference_commit": "0dd622eb2b0620c10fa0944441aef525e2d25f13",
+          "files": {
+            "plugin/NVMTLEncoderRate.m": "80c9a94b8cae2a08adddb7e002337bdf1936323d7c3406aca926396994678aa2",
+            "tools/test_encoder_rate.py": "ea76dd515c9798ca85a16da79d844f187e509bfc10da8d1df2a5654224af04d0"
+          },
+          "tests": [
+            "tools/test_encoder_rate.py",
+            "tools/test_encoder_query.py"
+          ]
+        },
+        "tests": {
+          "state": "applied",
+          "reference_commit": "9761dc18ed35715f1628fc4448e9dee891a0a567",
+          "files": {
+            "tools/test_nvencvt_selection.py": "e5cab804fb0da1301bd7c5bd4039f99d548d88e9243a0e7c229ea628d457f67b",
+            "tools/test_encoder_query.py": "7261d9c94e8f869cad664c7b6d370684e34c022ae2623aa2440f371dc2b2a74c"
+          },
+          "tests": [
+            "tools/test_encoder_query.py",
+            "tools/test_nvencvt_selection.py"
+          ]
+        },
+        "NM-NVDEC-GB203-HEVC-DEFAULT": {
+          "state": "applied",
+          "reference_commit": "bdec2efbf8c4e242b3fdb6faed11b2f408a370f8",
+          "files": {
+            "tools/test_nvencvt_selection.py": "e5cab804fb0da1301bd7c5bd4039f99d548d88e9243a0e7c229ea628d457f67b",
+            "vendor/nvenc/src/hevcparse.h": "a36e77e41697044839436fe9ea28196adc6f14f5546c62c5b2ad310dc255a204",
+            "vendor/nvenc/src/hevcdec.c": "f941b3d53a3e9b70efb06d1106c394cbd943808efcfa104de0cccf1ba7416d39",
+            "vendor/nvenc/src/hevcparse.c": "0ec733d047fb9f4ac89940b600b590aa4b6b1d29dca3a46ad2753f8f429cee2a",
+            "vendor/nvenc/vt/nvencvt_dec.c": "d7ba9fc7270142f6722331c2ab0f94a8cd4266d7a179b57f4ba4502aaa5c3f14",
+            "vendor/nvenc/src/nvdec_class.h": "f63e1a5b612a57242d8b588cc4589a28d9b346b876478565531fe617da7eea6f",
+            "vendor/nvenc/src/hevcdec.h": "21474408e23804d773389095c2dc64ade329e6f5dc5df2c97ba6704f3b626e46",
+            "tools/test_nvdec_class.py": "363d84fa030b728c46c80ed1945708842ba8087c0bc620357b25cd97ece29e38"
+          },
+          "tests": [
+            "tools/test_nvdec_class.py",
+            "tools/test_nvencvt_selection.py"
           ]
         }
       },
@@ -1579,21 +3007,7 @@
         "tools/test_nvrm_pageoff_lifecycle.c",
         "tools/test_pixel_sampler_varylink.py"
       ],
-      "hardware_acceptance": {
-        "tag": "custom-accepted/3.4.1-066",
-        "commit": "809a32efbd0cedf2a37cc1a0dfd9bdf3bd316aec",
-        "date": "2026-12-29",
-        "scope": "RTX 5080, four displays, previously accepted custom functionality including IOMMU and sleep/wake, production OpenCore 066, Tahoe 26.7.1/25G241. Owner explicitly confirmed all practical hardware acceptance tests and no functional regressions; loaded versions, UUIDs, installed binary hashes and authenticated AuxKC independently verified. Existing XHCI issue remains a separate work item.",
-        "uuids": {
-          "NMXAudio": "1737D9F3-C9D8-3D72-ACCF-514C4C18FE48",
-          "NVRM": "BFF3207D-CFEB-32F4-9910-25BD7FDB85FE",
-          "NVRMFB": "7FBC28A7-F136-3F26-9816-0E435DB69368",
-          "NVAccel": "8648856B-69C7-3AD4-A66F-9F765478CEFC",
-          "NVRMAGDC": "059E615B-FDE1-32F7-8B95-1758F5CEA849"
-        },
-        "local_build_commit": "f6c387df223cc63164a38f6b66259104bd961363",
-        "source_tree": "c5b7f237c5477997581622d9a3e8e04066eb334c"
-      }
+      "hardware_acceptance": "Stand U accepted 2027-01-01 on MP510; integrated build requires new acceptance. Long-term, wake and partybetrieb pending."
     }
   },
   "branch_template": "experiment/bug-001-{version}-rtx5080"

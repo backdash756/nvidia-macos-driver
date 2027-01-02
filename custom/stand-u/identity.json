@@ -1,0 +1,31 @@
+{
+  "basis": "3dbbec38503886232778369a658c9d61fdf9330b",
+  "bundle_head": "153a76cf44a43947bb585b75e653f5438c433c9f",
+  "bundle_tree": "a770c1ec52f7d31bea70679be4f67597ef756bc9",
+  "accepted_sha256": {
+    "NVMTLDriver": "d5a853aef98d622bc928cff75e0c2fc8f90d2f276789dc566a72b74fb4346f94",
+    "libnvencvt.dylib": "6ff234e830e9fae97b48b4932b7573a5139b04a4dfbdda6b1d4eb6a4498aad67",
+    "libnvdec_h264.dylib": "2a825d177d5440816f4403f18e9fdf6034a38c0101560d95f2b9d3bc5dfb60d5",
+    "libnvdec_h264_t2d.dylib": "8fef2efdcc3b1b748dca99b675aef71170221b3937653cfcb7856cf6fd69d497",
+    "libnvdec_hevc.dylib": "adf70dd237fd9fe6c7dab0d1339172743201ea48496ff0b33ff43d02721cbde8",
+    "libnvenc_h264.dylib": "03d77dbf05a8483407768c2f39b077e4c2ae6c6390f4c76c2a14322b4a0eea45",
+    "libnvenc_hevc.dylib": "3af7f389fe1836cb67f69aa380a0756d3851a046440556a5377808c28ea8ff32",
+    "libnvmtl_translate.dylib": "077a87417c725c7b366b5e4feb41739eaf94c28ed147b02e483d2183764b6eeb",
+    "CodeResources": "94e54bac55135e89be19f406ff2bdb299d8602c27d84bc6400af25ac41aeb290",
+    "NVAccel": "3b4ddb8c617a30c8a6f7a307fe1eb70f9af8697e6f2d7ea81295568cd12441b9",
+    "NVRM": "4ca4ba651ce7db61fc68f7b91f23e71782a1c0378c0b68921232229bef8d92a9",
+    "NVRMFB": "bc4582132a9e76b13a8e28da97a6feae0e894510c6ae7f586997db8a0c6d0b3c",
+    "NVRMAGDC": "50cbf34d39d0ebbf7f297db8e08d886fda68782abf7ce898cfe62b6ac0decf3a"
+  },
+  "sensor": {
+    "source_commit": "e3606abe9c22d5c4914bfc63e94d125570dac495",
+    "nvrm_sha256": [
+      "4ca4ba651ce7db61fc68f7b91f23e71782a1c0378c0b68921232229bef8d92a9"
+    ],
+    "files": {
+      "Contents/Info.plist": "f5dc6955881e15eb421a2e4449ee23588acec41cc58288220e0c999230a59000",
+      "Contents/MacOS/SMCNvidiaGPU": "ea2b825d885e861af62985f5af5cd151129a5095afcc32cb0650c72262516d11",
+      "Contents/_CodeSignature/CodeResources": "6686de10a28a2fe11b36cbb86dcbacc827cfc4ea116b4dabf1845e5aee629e9b"
+    }
+  }
+}

@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 import subprocess
 
-from build import describe, regression_test_paths, system_fingerprints
-import hevc_submit
-import nvenc_submit
+from build import describe, regression_test_paths, system_fingerprints, verify_package
+import video_chain
+import stand_u
 from bug001_userland import inspect_pair
 from port import git, verify_version
 
@@ -30,13 +30,15 @@ def inspect(path):
     return records
 
 
-def preflight(folder):
+def preflight(folder, verify_only=False):
     folder = folder.resolve()
     local = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "local"
     if not folder.is_relative_to(local) or folder == local:
         raise ValueError("build folder must be under .git/local/")
     receipt = json.loads((folder / "receipt.json").read_text())
     _, plan, patches = verify_version(receipt["release"])
+    if receipt["commit"] != git("rev-parse", "HEAD"):
+        raise ValueError("build receipt belongs to a different source tree")
     if receipt["patches"] != patches:
         raise ValueError("build receipt does not account for the reviewed patch set")
     if any(receipt["tests"].get(test) != "passed" for test in regression_test_paths(plan)):
@@ -47,15 +49,24 @@ def preflight(folder):
         bundle = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle"
         if inspect_pair(bundle) != receipt["bug_001"]["binaries"]:
             raise ValueError("BUG-001 plugin and decoder no longer match the build receipt")
-    if patches.get(nvenc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
-        metal = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
-        if receipt.get("nvenc_submit") != nvenc_submit.inspect(metal):
-            raise ValueError("NVENC providers do not match the reviewed submission fix")
-    if patches.get(hevc_submit.KEY, {}).get("state") in {"applied", "adapted"}:
-        decoder = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS" / hevc_submit.LIB
-        expected = {"input": hevc_submit.SOURCE, "output": hevc_submit.OUTPUT}
-        if receipt.get("hevc_submit") != expected or hevc_submit.digest(decoder.read_bytes()) != hevc_submit.OUTPUT:
-            raise ValueError("HEVC decoder does not match the reviewed submission fix")
+    verify_package(folder / "pkgroot")
+    metal = folder / "pkgroot/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS"
+    if receipt.get("video_chain") != video_chain.inspect(metal, patches):
+        raise ValueError("the final providers do not match the reviewed video chain")
+    if "NM-PAGEOFF-IOVA" in patches:
+        nvrm = folder / "pkgroot/Library/Extensions/NVRM.kext/Contents/MacOS/NVRM"
+        sensor = folder / "efi-companion/SMCNvidiaGPU.kext"
+        expected = {"sensor": stand_u.verify_sensor(sensor, nvrm),
+                    "trust_cdhashes": stand_u.trust_hashes(metal.parents[1])}
+        if receipt.get("stand_u") != expected:
+            raise ValueError("sensor or plugin trust hashes differ from the build receipt")
+    for name in CANDIDATES:
+        if describe(folder / f"pkgroot/Library/Extensions/{name}.kext", name,
+                    signed=name != "NVRMAGDC") != receipt["binaries"][name]:
+            raise ValueError(f"{name} differs from build receipt")
+    if verify_only:
+        print("PASS: staged files, patches, tests, provider chain and companion")
+        return
     stage = folder / "collection-input"
     output = folder / "test-aux.kc"
     if output.exists():
@@ -101,7 +112,9 @@ def preflight(folder):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("folder", type=Path)
+    p.add_argument("--verify-only", action="store_true")
     try:
-        preflight(p.parse_args().folder)
+        args = p.parse_args()
+        preflight(args.folder, args.verify_only)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         p.exit(1, f"STOP: {error}\n")
