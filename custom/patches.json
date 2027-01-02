@@ -1,5 +1,6 @@
 {
   "reference_version": "3.4.1",
+  "reference_tag": "custom-accepted/3.4.1-stand-u",
   "patches": [
     {
       "id": "NM-180",
@@ -3007,7 +3008,7 @@
         "tools/test_nvrm_pageoff_lifecycle.c",
         "tools/test_pixel_sampler_varylink.py"
       ],
-      "hardware_acceptance": "Stand U accepted 2027-01-01 on MP510; integrated build requires new acceptance. Long-term, wake and partybetrieb pending."
+      "hardware_acceptance": "Stand U accepted 2027-01-01 on MP510; integrated build reproduces all 13 reviewed files byte-for-byte; privileged private AuxKC preflight passed. Long-term, wake and partybetrieb pending."
     }
   },
   "branch_template": "experiment/bug-001-{version}-rtx5080"

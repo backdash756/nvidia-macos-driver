@@ -1,6 +1,6 @@
 # NullMoth für RTX 5080 mit vier Displays
 
-Die verbindliche Entwicklungs- und Produktivreferenz ist seit 31.12.2026 Custom 3.4.1 mit 33 Pflichtpatches auf `custom/3.4.1-rtx5080-stable`. [Abnahme 084](regression.md#084--nvenc-auf-gb203) dokumentiert den NVENC-Fix und die offenen FFmpeg-Grenzen. [Abnahme 083](regression.md#083--hevc-auf-gb203) ergänzt die HEVC-Korrektur im Userland. Der Tag `custom-accepted/3.4.1-066` markiert den zum hardwareabgenommenen Build quellbaumgleichen öffentlichen Referenzstand. [Die Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert die Freigabe und den Rückweg. Das Projekt **RTX 5080 Custom Patches** integriert hier dokumentiert akzeptierte Ergebnisse anderer Entwicklungsstränge. Die vorherige Custom-3.3-Referenz `custom/3.3-rtx5080` und alle vorhandenen Abnahmetags bleiben erhalten. Die Custom-Anpassungen stehen unter der bestehenden PolyForm Noncommercial License 1.0.0 für nichtkommerzielle Zwecke. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien der Drittkomponenten bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
+Die verbindliche Entwicklungs- und Produktivreferenz ist seit 02.01.2027 **Custom 3.4.1 Stand U** mit 33 bisherigen Pflichtpatches einschließlich BUG-001 und 39 Stand-U-Patches auf `custom/3.4.1-rtx5080-stable`. Der Tag `custom-accepted/3.4.1-stand-u` markiert den vollständigen integrierten und reproduzierten Referenzstand. [Integrationsbericht Stand U](STAND-U-INTEGRATION.md) dokumentiert den Git-/SHA-Abgleich, die Binärketten, den Sensor, Tests, private Preflight-Prüfungen und die nächsten Release-Portierungen. Die Abnahmen [086](regression.md#086--pixel-sampler), [084](regression.md#084--nvenc-auf-gb203), [083](regression.md#083--hevc-auf-gb203) und [066](ABNAHME-3.4.1-066.md) bleiben als historische Referenzen erhalten. Die vorherige Custom-3.3-Referenz `custom/3.3-rtx5080` und alle vorhandenen Abnahmetags bleiben erhalten. Die Custom-Anpassungen stehen unter der bestehenden PolyForm Noncommercial License 1.0.0 für nichtkommerzielle Zwecke. Die ursprüngliche Lizenz, der NOTICE und die Lizenzdateien der Drittkomponenten bleiben Bestandteil des Projekts. Release-Pakete, Firmware, lokale Backups, Startsammlungen und Rohtraces liegen außerhalb der Git-Historie.
 
 [IOMMU-Hardwareabnahme](IOMMU-ABNAHME.md) · [Patchinventar](patches.json) · [Mess- und Buildreferenz](regression.md) · [Hardwareabnahme und Build-Nachweise 032](WAKE-ACCEPTANCE-032.md) · [Energieprofil und Telemetrie](boost.md) · [Originalpatches](archive/) · [Diagnosewerkzeuge](diagnostics/)
 
@@ -14,7 +14,7 @@ Die verbindliche Entwicklungs- und Produktivreferenz ist seit 31.12.2026 Custom 
 
 ## Erneut bauen
 
-Vorausgesetzt sind ein x86_64-Mac mit dem Tahoe-SDK (Referenz SDK 26.5, Apple clang 21.0.0), Command Line Tools und Python 3.9 oder neuer. Der Referenz-Mac läuft unter Tahoe 26.7.1, Build 25G241. Die offiziellen Archive separat herunterladen und die im Inventar hinterlegten Hashes prüfen. Der Build übernimmt die übrigen Paketkomponenten aus dem offiziellen Archiv und kompiliert für BUG-001 das zusammengehörige Metal-Plugin und die NVENCVT-Bibliothek.
+Vorausgesetzt sind ein x86_64-Mac mit dem Tahoe-SDK (Referenz SDK 26.5, Apple clang 21.0.0), Command Line Tools und Python 3.9 oder neuer. Der Stand-U-Referenzbuild wurde unter Tahoe 26.7.5, Build 25G450 erstellt. Die offiziellen Archive separat herunterladen und die im Inventar hinterlegten Hashes prüfen. Der Build übernimmt die übrigen Paketkomponenten aus dem offiziellen Archiv und kompiliert für BUG-001 das zusammengehörige Metal-Plugin und die NVENCVT-Bibliothek.
 
 ```sh
 git switch custom/3.4.1-rtx5080-stable
@@ -26,12 +26,14 @@ curl -fL -o .git/local/nullmoth-nvidia-3.4.1.tar.gz \
   https://github.com/nullmoth/nvidia-macos-driver/releases/download/v3.4.1/nullmoth-nvidia-3.4.1.tar.gz
 python3 custom/build.py 3.4.1 \
   --release .git/local/nullmoth-nvidia-3.4.1.tar.gz \
-  --nvidia-source .git/local/ogkm-620.70.06.tar.gz \
+  --ogkm "$reviewed_ogkm" \
   --bug001-inputs "$pinned_userland_inputs" \
-  --out .git/local/build-3.4.1
+  --sensor-kext "$reviewed_sensor_kext" \
+  --out .git/local/build-3.4.1-stand-u
+python3 custom/preflight.py --verify-only .git/local/build-3.4.1-stand-u
 ```
 
-Die gepinnten Eingaben für BUG-001 sind in der Abnahme dokumentiert. Für spätere Versionen ist ein vollständiger neuer Release-Plan mit allen akzeptierten Patch-IDs und expliziter Prüfung der Fortgeltung erforderlich. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
+Die gepinnten Eingaben für BUG-001 sind in der Abnahme dokumentiert. Die geprüften OGKM-Archiv- und Sensorhashes sowie die Buildreihenfolge stehen im [Integrationsbericht Stand U](STAND-U-INTEGRATION.md) und unter `custom/stand-u/identity.json`. Alternativ kann aus dem gepinnten NVIDIA-Quellarchiv über `--nvidia-source` gebaut werden; bei einer nicht abgenommenen NVRM-Identität bricht der Sensor-Schutz den Release-Build ab. Für spätere Versionen ist ein vollständiger neuer Release-Plan mit allen akzeptierten Patch-IDs und expliziter Prüfung der Fortgeltung erforderlich. Ein vorhandener OGKM-Baum kann mit `--ogkm` wiederverwendet werden, wenn beide Archiv-Hashes mit der dokumentierten Baugrundlage übereinstimmen. `--compare-installed` vergleicht die vier angepassten Kernel-Binärdateien ohne Signatur sowie das offizielle NVRMAGDC, die semantischen Plists und die unveränderte aktive Startsammlung sowie Boot-Argumente über Vorher-/Nachher-Hashes. Das Protokoll und das Paket entstehen unter `.git/local/`. Nach einer fehlgeschlagenen Vorbereitung ist ein neuer Ausgabepfad erforderlich.
 
 Das Verfahren übernimmt die drei kompilierten Kext-Binärdateien sowie die gezielte NMXAudio-Plist-Änderung. Der OS-Selektor erhält dieselbe NVAccel-Binärdatei im Tahoe-Slot. Seit der IOMMU-Integration werden zusätzlich NVAccel für macOS 15 und NMIntelFB kompatibel aus dem gleichen Quellstand neu gebaut. Die NVRM-Personality enthält die geprüfte Mapper-Option. Die neue Paketdateiliste wird vollständig mit SHA-256 geprüft. Das Versions- und Abhängigkeitsmodell stammt aus dessen Plists. Relevante Mach-O-UUIDs, der Encoder-Installname, die geprüften Git-Commits, Einzeltests und Dateihashes stehen in `receipt.json`. Das Paket ist zur lokalen Prüfung vorbereitet. Der Buildbefehl schreibt ausschließlich in den privaten Ausgabeordner.
 

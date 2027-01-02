@@ -1,6 +1,6 @@
 # Technische Referenz und historische NullMoth-3.3-Messungen
 
-Die aktuelle stabile Produktivreferenz ist [Custom 3.4.1 · 086](#086--pixel-sampler) mit 33 Pflichtpatches. Die [Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert Freigabe, Buildidentitäten und unveränderte 30 Pflichtpatches; die folgenden 3.3-Messungen bleiben als Vergleichsbasis erhalten.
+Die aktuelle stabile Produktivreferenz ist [Custom 3.4.1 · Stand U](STAND-U-INTEGRATION.md) mit 33 bisherigen Pflichtpatches und 39 Stand-U-Patches. [086](#086--pixel-sampler) bleibt als historische Referenz erhalten. Die [Abnahme 066](ABNAHME-3.4.1-066.md) dokumentiert Freigabe, Buildidentitäten und unveränderte 30 Pflichtpatches; die folgenden 3.3-Messungen bleiben als Vergleichsbasis erhalten.
 
 Vier 4K-Displays auf GB203 (10de:2c02). UltraGear direkt über DisplayPort mit 180 Hz, zwei weitere Zweige über DP-HDMI und der TV über AVR, je 60 Hz. Die letzten bestätigten Namen sind LG ULTRAGEAR, LG ULTRAFINE, HDMI MATRIX und DENON-AVR.
 
