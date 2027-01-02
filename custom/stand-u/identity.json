@@ -20,7 +20,8 @@
   "sensor": {
     "source_commit": "e3606abe9c22d5c4914bfc63e94d125570dac495",
     "nvrm_sha256": [
-      "4ca4ba651ce7db61fc68f7b91f23e71782a1c0378c0b68921232229bef8d92a9"
+      "4ca4ba651ce7db61fc68f7b91f23e71782a1c0378c0b68921232229bef8d92a9",
+      "7112628ec1dd298bc8ae34399097e22c25583d41d7a2e95092c4c5495649fc2a"
     ],
     "files": {
       "Contents/Info.plist": "f5dc6955881e15eb421a2e4449ee23588acec41cc58288220e0c999230a59000",

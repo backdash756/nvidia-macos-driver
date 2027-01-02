@@ -160,6 +160,8 @@ def run_regression_tests(plan, log_dir, bug001_inputs=None):
                 logged(log, sys.executable, "-B", source, *args)
             elif source.name == "test_nvenc_parsers.py" and bug001_inputs:
                 with tempfile.TemporaryDirectory() as folder:
+                    if sha256(bug001_inputs / "ogd.tar.gz") != bug001_userland.INPUTS["ogd.tar.gz"]:
+                        raise ValueError("unreviewed NVDEC parser headers")
                     run("tar", "-xzf", bug001_inputs / "ogd.tar.gz", "-C", folder, "--strip-components=1")
                     logged(log, sys.executable, "-B", source,
                            env=os.environ | {"NVDEC_HEADERS": str(Path(folder) / "classes/video")})
@@ -169,7 +171,7 @@ def run_regression_tests(plan, log_dir, bug001_inputs=None):
             with tempfile.TemporaryDirectory() as folder:
                 executable = Path(folder) / "test"
                 compiler, standard = ("clang++", "-std=c++17") if source.suffix == ".cpp" else ("clang", "-std=c11")
-                logged(log.with_suffix(".compile.log"), compiler, standard, "-Wall", "-Wextra", "-I", ROOT / "kexts/NVRM", source, "-o", executable)
+                logged(log.with_suffix(".compile.log"), compiler, standard, "-Wall", "-Wextra", "-I", ROOT / "kexts/NVRM", "-I", ROOT / "kexts/NVRM/accel", source, "-o", executable)
                 logged(log, executable)
         else:
             raise ValueError(f"unsupported regression test: {test}")
