@@ -30,7 +30,7 @@
       },
       "3.4.1": {
         "patched_sources": {
-          "plugin/NVMTLObjects.m": "1114c3ec450cbd45d18835760ecba8b828f3260e332975d07dc94ba1c3b407df"
+          "plugin/NVMTLObjects.m": "d0c1f496b963f6fe89731316962e5271ddcddf67e515b2b7793008ef2d164070"
         },
         "sources": {
           "nvk/nvk-macos.patch": "d8c6b112c1f6b86a89035fbc484da128aa86191fadd21a81f63badb25035984b",
