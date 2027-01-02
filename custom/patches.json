@@ -2120,8 +2120,8 @@
       "nvidia_version": "620.70.06",
       "nvidia_asset_sha256": "bc9fa156dcdc5e0ed19c3c9ea70cfe2b8c9a0fdc415426af1ba5c3a1f9a7238d",
       "reference_archives": {
-        "RM": "5920b84eb9ff78ba9e92dc563259f44429be2433a850e93d546c772ae5f8ed13",
-        "NVKMS": "e5ff7df71d5c1b3855d7ed1c39330167c9c44809317d975cae6c9b05163cdbc1"
+        "RM": "69188e6881928c9baf258ce50de9074a7329ea4969e4792f6b8dafb094bbe677",
+        "NVKMS": "726063c609034caae51ac26326bd1981cd04565349977687216fde61fcf7a146"
       },
       "patches": {
         "NM-180": {
